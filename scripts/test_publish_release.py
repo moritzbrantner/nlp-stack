@@ -229,7 +229,7 @@ def package_record(
             {
                 "name": dependency,
                 "kind": None,
-                "req": f"={version}",
+                "req": "^" + ".".join(version.split(".")[:2]),
                 "path": str((root / f"crates/{dependency}").resolve()),
                 "source": None,
             }
@@ -565,7 +565,7 @@ class PublishReleaseTests(unittest.TestCase):
                     publish_release.run_release(root, ENVIRONMENT, effects)
                 self.assertFalse(any(call.startswith("publish:") for call in effects.calls))
 
-    def test_in_wave_dependencies_require_exact_versions(self) -> None:
+    def test_in_wave_dependencies_require_caret_ranges(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             _, effects = write_fixture(
@@ -580,10 +580,10 @@ class PublishReleaseTests(unittest.TestCase):
                 for package in effects.metadata["packages"]
                 if package["name"] == "foundation-b"
             )
-            foundation_b["dependencies"][0]["req"] = "^1.0.0"
+            foundation_b["dependencies"][0]["req"] = "=1.0.0"
 
             with self.assertRaisesRegex(
-                publish_release.ReleaseError, "exact version requirement"
+                publish_release.ReleaseError, "compatible version requirement"
             ):
                 publish_release.run_release(root, ENVIRONMENT, effects)
             self.assertFalse(any(call.startswith("publish:") for call in effects.calls))

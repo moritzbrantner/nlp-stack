@@ -22,15 +22,17 @@ SOURCE_PACKAGE_COUNT = 79
 CARGO_PACKAGE_COUNT = 52
 BUN_PACKAGE_COUNT = 26
 
+# Caret ranges let Cargo unify one foundation version across consumers
+# (owner decision 2026-12-01); Cargo.lock pins the exact build.
 FOUNDATION_DEPENDENCIES = {
-    "moenarch-data-inversion-core": "=0.2.0",
-    "moenarch-math-sparse-data": "=0.2.0",
-    "moenarch-media-core": "=0.2.0",
-    "moenarch-model-runtime": "=0.1.1",
-    "moenarch-runtime-core": "=0.2.1",
-    "moenarch-runtime-onnx": "=0.1.1",
-    "moenarch-vector-analysis-core": "=0.2.0",
-    "moenarch-vector-analysis-index": "=0.2.0",
+    "moenarch-data-inversion-core": "^0.2",
+    "moenarch-math-sparse-data": "^0.2",
+    "moenarch-media-core": "^0.2",
+    "moenarch-model-runtime": "^0.1",
+    "moenarch-runtime-core": "^0.2",
+    "moenarch-runtime-onnx": "^0.1",
+    "moenarch-vector-analysis-core": "^0.2",
+    "moenarch-vector-analysis-index": "^0.2",
 }
 
 
