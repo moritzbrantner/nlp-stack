@@ -661,10 +661,13 @@ def validate_manifest(
                     f"{name}: path dependency {dependency_name} does not match Cargo metadata"
                 )
             dependency_version = dependency_package.get("version")
-            if dependency.get("req") != f"={dependency_version}":
+            # Caret major.minor ranges let Cargo unify one version of each
+            # sibling across consumers (owner decision 2026-12-01).
+            expected_requirement = "^" + ".".join(str(dependency_version).split(".")[:2])
+            if dependency.get("req") != expected_requirement:
                 raise ReleaseError(
-                    f"{name}: {dependency_name} must use the exact version requirement "
-                    f"={dependency_version}"
+                    f"{name}: {dependency_name} must use the compatible version requirement "
+                    f"{expected_requirement}"
                 )
 
         workspace_dependencies = [

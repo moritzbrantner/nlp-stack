@@ -78,7 +78,7 @@ class RepositoryBoundaryTests(unittest.TestCase):
         )
         self.assertTrue(any("forbidden NLP dependency" in error for error in self.errors(metadata=metadata)))
 
-    def test_foundation_dependency_must_be_exact_registry_version(self) -> None:
+    def test_foundation_dependency_must_be_caret_registry_range(self) -> None:
         metadata = copy.deepcopy(self.metadata)
         dependency = next(
             dependency
@@ -86,10 +86,10 @@ class RepositoryBoundaryTests(unittest.TestCase):
             for dependency in package["dependencies"]
             if dependency["name"] == "moenarch-runtime-core"
         )
-        dependency["req"] = "^0.2.1"
+        dependency["req"] = "=0.2.1"
         dependency["path"] = "/tmp/foundation"
         errors = self.errors(metadata=metadata)
-        self.assertTrue(any("must use =0.2.1" in error for error in errors), errors)
+        self.assertTrue(any("must use ^0.2" in error for error in errors), errors)
         self.assertTrue(any("must resolve from the registry" in error for error in errors), errors)
 
     def test_moving_git_branch_with_resolved_hash_fails(self) -> None:
