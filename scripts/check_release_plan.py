@@ -116,6 +116,28 @@ NLP_WAVE_1_CONSUMER_CHECKS = [
     ],
 ]
 
+# Issue #224: NLP wave 2 re-releases every wave 1 crate except the retired
+# text-model-runtime family at 0.2.0. Published text-core/text-linguistics
+# 0.1.1 pin jobs-core =0.1.2, which depends on unmaintained chrono
+# (RUSTSEC-2026-0543), and every other wave crate pins text-core =0.1.1.
+# text-core's public API broke after 0.1.1, so the whole wave moves to 0.2.0
+# with caret ^0.2 in-repo requirements (owner decisions 2026-12-01/02).
+NLP_WAVE_2_ISSUE = 224
+NLP_WAVE_2 = [
+    (name, "0.2.0")
+    for name, _version in NLP_WAVE_1
+    if not name.startswith("moenarch-text-model-runtime")
+]
+NLP_WAVE_2_PATH = "releases/nlp-wave-2.toml"
+NLP_WAVE_2_VERSIONS = dict(NLP_WAVE_2)
+NLP_WAVE_2_CONSUMER_CHECKS = [
+    "bash scripts/check_nlp_wave_2_candidate_consumer.sh",
+    *[
+        f"cargo package -p {name} --locked --list"
+        for name, _version in NLP_WAVE_2
+    ],
+]
+
 
 def manifest_hashes(root: Path, ownership: dict) -> dict[str, str]:
     paths = [root / "Cargo.toml"] + [
@@ -226,6 +248,7 @@ def validate(plan: dict, ownership: dict, metadata: dict, root: Path = ROOT) -> 
         authorized_workspace_versions = {
             source_version,
             NLP_WAVE_1_VERSIONS.get(name),
+            NLP_WAVE_2_VERSIONS.get(name),
         }
         if actual_version not in authorized_workspace_versions:
             errors.append(
@@ -332,6 +355,21 @@ def validate_release_manifest(
             errors.append(
                 "NLP wave 1 consumer checks do not match its release contract"
             )
+    elif relative_path == NLP_WAVE_2_PATH:
+        expected_order = [name for name, _ in NLP_WAVE_2]
+        if manifest.get("issue") != NLP_WAVE_2_ISSUE:
+            errors.append(f"NLP wave 2 must bind destination issue {NLP_WAVE_2_ISSUE}")
+        if manifest.get("dependency_order") != expected_order:
+            errors.append("NLP wave 2 package order does not match its release contract")
+        actual_versions = {
+            package.get("name"): package.get("version")
+            for package in manifest.get("packages", [])
+            if isinstance(package, dict)
+        }
+        if actual_versions != NLP_WAVE_2_VERSIONS:
+            errors.append("NLP wave 2 package versions do not match its release contract")
+        if manifest.get("required_consumer_checks") != NLP_WAVE_2_CONSUMER_CHECKS:
+            errors.append("NLP wave 2 consumer checks do not match its release contract")
     try:
         validate_manifest(root, manifest, metadata, ownership)
     except ReleaseError as error:

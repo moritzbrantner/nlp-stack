@@ -48,19 +48,19 @@ runtime-onnx = { package = "moenarch-runtime-onnx", version = "0.1" }
 vector-analysis-core = { package = "moenarch-vector-analysis-core", version = "0.2" }
 vector-analysis-index = { package = "moenarch-vector-analysis-index", version = "0.2" }
 
-text-analysis = { package = "moenarch-text-analysis", version = "0.1", path = "crates/text/text-analysis" }
-text-classification = { package = "moenarch-text-classification", version = "0.1", path = "crates/text/text-classification" }
-text-core = { package = "moenarch-text-core", version = "0.1", path = "crates/text/text-core" }
-text-embeddings = { package = "moenarch-text-embeddings", version = "0.1", path = "crates/text/text-embeddings" }
-text-generation = { package = "moenarch-text-generation", version = "0.1", path = "crates/text/text-generation" }
-text-generation-linguistics = { package = "moenarch-text-generation-linguistics", version = "0.1", path = "crates/text/text-generation-linguistics" }
-text-index = { package = "moenarch-text-index", version = "0.1", path = "crates/text/text-index" }
-text-lexical = { package = "moenarch-text-lexical", version = "0.1", path = "crates/text/text-lexical" }
-text-linguistics = { package = "moenarch-text-linguistics", version = "0.1", path = "crates/text/text-linguistics" }
+text-analysis = { package = "moenarch-text-analysis", version = "0.2", path = "crates/text/text-analysis" }
+text-classification = { package = "moenarch-text-classification", version = "0.2", path = "crates/text/text-classification" }
+text-core = { package = "moenarch-text-core", version = "0.2", path = "crates/text/text-core" }
+text-embeddings = { package = "moenarch-text-embeddings", version = "0.2", path = "crates/text/text-embeddings" }
+text-generation = { package = "moenarch-text-generation", version = "0.2", path = "crates/text/text-generation" }
+text-generation-linguistics = { package = "moenarch-text-generation-linguistics", version = "0.2", path = "crates/text/text-generation-linguistics" }
+text-index = { package = "moenarch-text-index", version = "0.2", path = "crates/text/text-index" }
+text-lexical = { package = "moenarch-text-lexical", version = "0.2", path = "crates/text/text-lexical" }
+text-linguistics = { package = "moenarch-text-linguistics", version = "0.2", path = "crates/text/text-linguistics" }
 nlp-package-registry = { package = "moenarch-nlp-package-registry", version = "0.1", path = "crates/text/nlp-package-registry" }
-text-question-answering = { package = "moenarch-text-question-answering", version = "0.1", path = "crates/text/text-question-answering" }
-text-retrieval = { package = "moenarch-text-retrieval", version = "0.1", path = "crates/text/text-retrieval" }
-text-transcripts = { package = "moenarch-text-transcripts", version = "0.1", path = "crates/text/text-transcripts" }
+text-question-answering = { package = "moenarch-text-question-answering", version = "0.2", path = "crates/text/text-question-answering" }
+text-retrieval = { package = "moenarch-text-retrieval", version = "0.2", path = "crates/text/text-retrieval" }
+text-transcripts = { package = "moenarch-text-transcripts", version = "0.2", path = "crates/text/text-transcripts" }
 
 # Published 0.1.1 builds on ort 2.0.0-rc.12, which deadlocks instead of returning an
 # error when ONNX Runtime is missing or older than 1.24 (#176, vox#159). The foundation
