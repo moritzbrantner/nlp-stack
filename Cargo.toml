@@ -25,7 +25,7 @@ clap = { version = "4.5.51", features = ["derive"] }
 criterion = "0.8.0"
 lingua = { version = "1.8.0", default-features = false, features = ["dutch", "english", "french", "german", "italian", "portuguese", "spanish"] }
 regex = "1.13.1"
-rusqlite = "0.41.0"
+rusqlite = "0.43.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 sha2 = "0.11.0"
