@@ -42,7 +42,7 @@ unicode-segmentation = "1.12.0"
 data-inversion-core = { package = "moenarch-data-inversion-core", version = "0.2" }
 math-sparse-data = { package = "moenarch-math-sparse-data", version = "0.2" }
 media-core = { package = "moenarch-media-core", version = "0.2" }
-model-runtime = { package = "moenarch-model-runtime", version = "0.1" }
+model-runtime = { package = "moenarch-model-runtime", version = "0.2" }
 runtime-core = { package = "moenarch-runtime-core", version = "0.2" }
 runtime-onnx = { package = "moenarch-runtime-onnx", version = "0.1" }
 vector-analysis-core = { package = "moenarch-vector-analysis-core", version = "0.2" }
