@@ -100,7 +100,7 @@ jobs:
         uses: moritzbrantner/reusable-workflows/.github/actions/install-verified-wasm-cli@e60855ad67f3dad72c283c355d544d6d296241d7
         with:
           tool: wasm-pack
-          version: "0.14.0"
+          version: "0.15.1"
       - name: Install Bun workspace
         run: bun install --frozen-lockfile
       - name: Ownership and release validators
