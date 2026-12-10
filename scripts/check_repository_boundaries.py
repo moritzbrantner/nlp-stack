@@ -413,7 +413,7 @@ def main() -> int:
         return 1
     print(
         f"repository boundaries pass: {CARGO_PACKAGE_COUNT} Cargo and {BUN_PACKAGE_COUNT} Bun packages; "
-        "NLP depends only on exact registry foundation versions"
+        "NLP depends only on caret-range registry foundation versions"
     )
     return 0
 
