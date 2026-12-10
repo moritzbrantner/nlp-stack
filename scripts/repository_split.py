@@ -26,13 +26,14 @@ BUN_PACKAGE_COUNT = 26
 # (owner decision 2026-12-01); Cargo.lock pins the exact build.
 FOUNDATION_DEPENDENCIES = {
     "moenarch-data-inversion-core": "^0.2",
-    "moenarch-math-sparse-data": "^0.2",
+    "moenarch-math-sparse-data": "^0.2.1",
     "moenarch-media-core": "^0.2",
     "moenarch-model-runtime": "^0.1",
     "moenarch-runtime-core": "^0.2",
     "moenarch-runtime-onnx": "^0.1",
-    "moenarch-vector-analysis-core": "^0.2",
-    "moenarch-vector-analysis-index": "^0.2",
+    # 0.2.1 is the first release with `vector_analysis_index::hnsw` (#207).
+    "moenarch-vector-analysis-core": "^0.2.1",
+    "moenarch-vector-analysis-index": "^0.2.1",
 }
 
 
