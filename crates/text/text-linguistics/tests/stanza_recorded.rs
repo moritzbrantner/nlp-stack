@@ -4,10 +4,11 @@
 //! (`tests/fixtures/stanza`, recorded by `stanza_sidecar_external`).
 
 use text_linguistics::{
-    analyze_text, analyze_text_with_syntax_backend, syntax_backend_requests,
-    DependencyParsingOptions, DependencyRelation, LinguisticAnalysis, LinguisticAnalysisError,
-    LinguisticAnalysisOptions, LinguisticOperation, MorphologyOptions, OperationSupport, PosTag,
-    RecordedStanzaResponse, SyntaxBackend, SyntaxBackendError, STANZA_LANGUAGES,
+    analyze_text, analyze_text_with_syntax_backend, reporting_constructions,
+    syntax_backend_requests, DependencyParsingOptions, DependencyRelation, LinguisticAnalysis,
+    LinguisticAnalysisError, LinguisticAnalysisOptions, LinguisticOperation, MorphologyOptions,
+    OperationSupport, PosTag, RecordedStanzaResponse, ReportingForm, ReportingKind, SyntaxBackend,
+    SyntaxBackendError, STANZA_LANGUAGES,
 };
 
 const SAMPLE: &str = include_str!("fixtures/stanza/sample-en-de-es.txt");
@@ -142,4 +143,105 @@ fn recorded_backend_names_itself() {
     let backend = RecordedStanzaResponse::new(RECORDED);
     assert_eq!(backend.name(), "stanza");
     assert!(backend.supports_language("de") && !backend.supports_language("fr"));
+}
+
+const REPORTING: &str = include_str!("fixtures/stanza/reporting-en.txt");
+const REPORTING_RECORDED: &str = include_str!("fixtures/stanza/reporting-en.json");
+
+/// Nested reporting evidence read from a real Stanza parse (#113): the outer
+/// report contains the inner belief, which contains the embedded statement; a
+/// plain statement gives nothing; a quotation stays speech, never belief.
+#[test]
+fn recorded_stanza_parse_gives_nested_reporting_evidence() {
+    let analysis = analyze_text_with_syntax_backend(
+        REPORTING,
+        &options(),
+        &RecordedStanzaResponse::new(REPORTING_RECORDED),
+    )
+    .unwrap();
+    let evidence = reporting_constructions(&analysis);
+    let supports = evidence
+        .sentences
+        .iter()
+        .map(|sentence| (sentence.support, sentence.construction_count))
+        .collect::<Vec<_>>();
+    // The segmenter leaves the closing `"` as its own fragment; it has no parse and
+    // is reported as unknown rather than read.
+    assert_eq!(
+        supports,
+        [
+            (OperationSupport::Supported, 2),
+            (OperationSupport::Supported, 0),
+            (OperationSupport::Supported, 1),
+            (OperationSupport::Unknown, 0),
+        ]
+    );
+
+    let shape = evidence
+        .constructions
+        .iter()
+        .map(|item| {
+            (
+                item.kind,
+                item.form,
+                item.source.as_ref().map(|source| source.text.as_str()),
+                item.cue.text.as_str(),
+                item.content.text.as_str(),
+                item.parent,
+                item.children.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shape,
+        [
+            (
+                ReportingKind::Speech,
+                ReportingForm::Indirect,
+                Some("Sarah"),
+                "reports",
+                "John believes the river is polluted",
+                None,
+                vec![1],
+            ),
+            (
+                ReportingKind::Belief,
+                ReportingForm::Indirect,
+                Some("John"),
+                "believes",
+                "the river is polluted",
+                Some(0),
+                vec![],
+            ),
+            (
+                ReportingKind::Speech,
+                ReportingForm::Direct,
+                Some("John"),
+                "said",
+                "The river is polluted",
+                None,
+                vec![],
+            ),
+        ]
+    );
+    for item in &evidence.constructions {
+        for passage in [Some(&item.cue), item.source.as_ref(), Some(&item.content)]
+            .into_iter()
+            .flatten()
+        {
+            assert_eq!(
+                &REPORTING[passage.span.byte_start..passage.span.byte_end],
+                passage.text
+            );
+        }
+        assert_eq!(item.dependency_producer, "stanza-1.15.0:en/combined_charlm");
+    }
+    assert_eq!(
+        evidence.constructions[0]
+            .complementizer
+            .as_ref()
+            .map(|word| word.text.as_str()),
+        Some("that")
+    );
+    assert_eq!(evidence, reporting_constructions(&analysis));
 }
