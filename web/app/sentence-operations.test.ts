@@ -136,7 +136,7 @@ describe("syntax view", () => {
           language: "de",
           provenance: {
             backend: "stanza",
-            backendVersion: "1.15.0",
+            backendVersion: "1.15.1",
             models: [
               { stage: "depparse", package: "combined_charlm", source: "stanfordnlp/stanza-de", revision: "e7acb8e5f0ff683032c9c60fe95c2a003c672a16" },
               { stage: "tokenize", package: "combined_nocharlm", source: "stanfordnlp/stanza-de", revision: "e7acb8e5f0ff683032c9c60fe95c2a003c672a16" },
@@ -161,7 +161,7 @@ describe("syntax view", () => {
       },
     };
     const [view] = sentenceViews(report);
-    expect(view!.syntax?.producer).toBe("stanza 1.15.0");
+    expect(view!.syntax?.producer).toBe("stanza 1.15.1");
     expect(view!.syntax?.models).toBe("stanfordnlp/stanza-de@e7acb8e5 · de depparse=combined_charlm, tokenize=combined_nocharlm");
     const words = view!.syntax!.words;
     expect(words.map((item) => [item.form, item.token, item.upos, item.head, item.relation])).toEqual([

@@ -688,7 +688,7 @@ mod tests {
         let linguistic = &response.value["linguistic"];
         let syntax = linguistic["syntax"].as_array().unwrap();
         assert_eq!(syntax.len(), 3);
-        assert_eq!(syntax[1]["provenance"]["backendVersion"], "1.15.0");
+        assert_eq!(syntax[1]["provenance"]["backendVersion"], "1.15.1");
         let zum = syntax[1]["tokens"]
             .as_array()
             .unwrap()
@@ -699,7 +699,7 @@ mod tests {
         let report = &linguistic["sentences"][2]["operations"][6];
         assert_eq!(report["operation"], "dependencySyntax");
         assert_eq!(report["support"], "supported");
-        assert_eq!(report["producer"], "stanza-1.15.0:es/combined_charlm");
+        assert_eq!(report["producer"], "stanza-1.15.1:es/combined_charlm");
     }
 
     #[cfg(feature = "stanza")]

@@ -2,12 +2,20 @@
 
 Run only when deliberately moving the pins (for example a new Stanza release):
 
-    python3 -I sidecars/stanza/tools/lock_models.py --stanza-version 1.15.0 \
+    python3 -I sidecars/stanza/tools/lock_models.py --stanza-version 1.15.1 \
+        --resources-version 1.15.0 \
         --resources-commit <stanza-resources commit> > sidecars/stanza/models.lock.json
 
-The lock records, per language, the default UD packages of the pinned Stanza
-release, the Hugging Face commit of ``stanfordnlp/stanza-<lang>`` at tag
-``v<version>``, and the SHA-256 and size of every model file (the LFS object id).
+``--stanza-version`` must equal the ``stanza==`` pin in ``pyproject.toml``/``uv.lock``
+and ``text_linguistics::STANZA_VERSION`` (``tests/test_pins.py`` enforces this).
+``--resources-version`` is the ``__resources_version__`` of that Stanza release
+(``stanza/_version.py``); patch releases often keep the previous one, for example
+Stanza 1.15.1 still reads ``resources_1.15.0.json``. It defaults to the Stanza version.
+
+The lock records, per language, the default UD packages of the pinned resources
+version, the Hugging Face commit of ``stanfordnlp/stanza-<lang>`` at tag
+``v<resources version>``, and the SHA-256 and size of every model file (the LFS
+object id).
 ``setup.sh`` downloads exactly these files and refuses any digest mismatch.
 """
 
@@ -49,15 +57,18 @@ def model_file(language: str, revision: str, path: str) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--stanza-version", required=True)
+    parser.add_argument("--resources-version", help="Stanza's __resources_version__ (default: --stanza-version)")
     parser.add_argument("--resources-commit", required=True)
     args = parser.parse_args()
+    resources_version = args.resources_version or args.stanza_version
 
-    resources_url = RESOURCES_URL.format(commit=args.resources_commit, version=args.stanza_version)
+    resources_url = RESOURCES_URL.format(commit=args.resources_commit, version=resources_version)
     resources_bytes = fetch(resources_url)
     resources = json.loads(resources_bytes)
     lock = {
         "schema": 1,
         "stanza_version": args.stanza_version,
+        "resources_version": resources_version,
         "resources": {
             "url": resources_url,
             "bytes": len(resources_bytes),
@@ -68,7 +79,7 @@ def main() -> int:
     for language in LANGUAGES:
         entry = resources[language]
         defaults = entry["default_processors"]
-        revision = fetch_json(f"{HF_API.format(language=language)}/revision/v{args.stanza_version}")["sha"]
+        revision = fetch_json(f"{HF_API.format(language=language)}/revision/v{resources_version}")["sha"]
         packages = {processor: defaults[processor] for processor in PROCESSORS}
         paths = []
         for processor, package in packages.items():

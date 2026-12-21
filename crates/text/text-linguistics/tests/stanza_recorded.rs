@@ -53,12 +53,12 @@ fn recorded_sample_gives_real_syntax_for_en_de_es() {
             assert_eq!(report.support, OperationSupport::Supported);
             assert_eq!(
                 report.producer.as_deref(),
-                Some(format!("stanza-1.15.0:{language}/combined_charlm").as_str())
+                Some(format!("stanza-1.15.1:{language}/combined_charlm").as_str())
             );
         }
     }
     for sentence in &analysis.syntax {
-        assert_eq!(sentence.provenance.backend_version, "1.15.0");
+        assert_eq!(sentence.provenance.backend_version, "1.15.1");
         assert!(sentence
             .provenance
             .models
@@ -234,7 +234,7 @@ fn recorded_stanza_parse_gives_nested_reporting_evidence() {
                 passage.text
             );
         }
-        assert_eq!(item.dependency_producer, "stanza-1.15.0:en/combined_charlm");
+        assert_eq!(item.dependency_producer, "stanza-1.15.1:en/combined_charlm");
     }
     assert_eq!(
         evidence.constructions[0]

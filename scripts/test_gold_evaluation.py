@@ -165,14 +165,14 @@ class StanzaAdapterTests(unittest.TestCase):
 
     def test_system_info_records_model_pins(self) -> None:
         health = {
-            "stanza_version": "1.15.0",
+            "stanza_version": "1.15.1",
             "protocol": 1,
             "resources_sha256": "r" * 64,
             "languages": {"de": {"ready": True, "repository": "stanfordnlp/stanza-de", "revision": "a" * 40, "packages": {"pos": "gsd"}}},
         }
         info = SystemInfo.from_json(system_info(health, "de"))
         self.assertEqual((info.model, info.revision), ("stanfordnlp/stanza-de", "a" * 40))
-        self.assertEqual(info.details["stanzaVersion"], "1.15.0")
+        self.assertEqual(info.details["stanzaVersion"], "1.15.1")
         with self.assertRaises(RuntimeError):
             system_info(health, "en")
 

@@ -10,14 +10,20 @@ bash sidecars/stanza/setup.sh     # uv venv in .venv, models in .models (both ig
 sidecars/stanza/serve             # http://127.0.0.1:8765; --port or NLP_STANZA_PORT
 ```
 
-- `pyproject.toml` / `uv.lock` pin Python 3.12, Stanza 1.15.0 and CPU-only torch.
+- `pyproject.toml` / `uv.lock` pin Python 3.12, Stanza 1.15.1 and CPU-only torch.
   `setup.sh` runs `uv sync --frozen`, so lock drift is refused.
 - `models.lock.json` pins, per language, the Hugging Face revision of
-  `stanfordnlp/stanza-<lang>`, the default UD packages of Stanza 1.15.0 and the
+  `stanfordnlp/stanza-<lang>`, the default UD packages of the Stanza resources
+  version 1.15.0 (Stanza 1.15.1 still reads `resources_1.15.0.json`) and the
   SHA-256 and size of every model file, plus the `resources.json` Stanza reads.
   Downloads go to a temporary file and are kept only when the digest matches;
   re-running skips verified files. `tools/lock_models.py` regenerates the lock when
   the pins move deliberately.
+- The Stanza version is pinned in four places that move together in one PR: the
+  `stanza==` pin in `pyproject.toml`, `uv.lock`, `models.lock.json`
+  (`stanza_version`) and `text_linguistics::STANZA_VERSION`, plus the recorded
+  fixtures in `crates/text/text-linguistics/tests/fixtures/stanza`. `tests/test_pins.py`
+  fails CI when they disagree, and Renovate never automerges `stanza`.
 - `serve` verifies the files again at start-up and refuses a language whose files
   are missing or corrupt (`model_missing`, HTTP 503). It never downloads.
 

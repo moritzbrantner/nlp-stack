@@ -241,7 +241,7 @@ supplying a backend fails with `ModelRequired`; a backend failure fails with
 The `stanza` feature adds the Stanza oracle: `StanzaSidecar` talks to the local
 `sidecars/stanza` HTTP/JSON sidecar (`GET /v1/health`, `POST /v1/analyze`,
 default `http://127.0.0.1:8765`, `NLP_STANZA_URL` to override), which runs
-Stanza 1.15.0 with the default UD packages for en, de and es, every model file
+Stanza 1.15.1 with the default UD packages for en, de and es, every model file
 pinned by Hugging Face revision and SHA-256 in `sidecars/stanza/models.lock.json`.
 The adapter converts Stanza's code-point offsets to byte spans and refuses a
 response whose spans do not reproduce the token text, whose sentences do not
