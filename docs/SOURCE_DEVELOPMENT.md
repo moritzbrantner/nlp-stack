@@ -2,7 +2,13 @@
 
 `nlp-stack` keeps registry coordinates as its distribution contract, but ordinary cross-repository development does not require publishing foundation crates first.
 
-The committed `.coding-tooling.source-deps.json` pins the compatible foundation source overrides to one exact `moenarch-foundation` revision and enables local-only resolution. `moenarch-runtime-onnx` is deliberately excluded: this workspace requires `=0.1.1` and retains the exact Git patch in `Cargo.toml` for the ONNX Runtime error behavior, while Foundation's pinned release source contains unreleased `0.1.2`. A separate runtime release/migration must resolve that version boundary. Run `bash scripts/source-deps activate` only after the sibling `../moenarch-foundation` checkout exists at that exact Git `HEAD`. Missing local source is an error; source mode never falls back to cloning the private repository or authenticated Git fetches.
+The committed `.coding-tooling.source-deps.json` pins all seven local Foundation overrides to one reviewed revision. A consumer that also uses Audio Analysis needs the same Foundation commit across its entire source graph. When refreshing the pin, verify that each declared crate actually resolves from the sibling checkout. A matching Git revision alone cannot override an incompatible Cargo requirement.
+
+The model features use `moenarch-model-runtime` 0.2. The previous 0.1.1 release required exactly `moenarch-runtime-core` 0.2.1, which conflicted with the 0.2.2 runtime required by the newer data crates. Downstream Rust callers constructing model options should use the capability's re-export where available to keep the types identical.
+
+`moenarch-runtime-onnx` remains outside the local overrides. The workspace allows 0.1 and the lock selects 0.1.1 through the existing Git patch in `Cargo.toml` for ONNX Runtime error handling. The Foundation checkout contains 0.1.2. A separate runtime migration owns that change.
+
+Run `bash scripts/source-deps activate` only after the sibling `../moenarch-foundation` checkout exists at that exact Git `HEAD`. Missing local source is an error; source mode never falls back to cloning the private repository or authenticated Git fetches.
 
 The outer coding loop owns the sibling checkout/worktree and may advance the pinned revision when a task deliberately validates a newer foundation source head. Use `bash scripts/source-deps status` to inspect the mode and `bash scripts/source-deps deactivate` before registry-only release verification.
 

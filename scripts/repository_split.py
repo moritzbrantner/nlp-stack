@@ -28,7 +28,7 @@ FOUNDATION_DEPENDENCIES = {
     "moenarch-data-inversion-core": "^0.2",
     "moenarch-math-sparse-data": "^0.2.1",
     "moenarch-media-core": "^0.2",
-    "moenarch-model-runtime": "^0.1",
+    "moenarch-model-runtime": "^0.2",
     "moenarch-runtime-core": "^0.2",
     "moenarch-runtime-onnx": "^0.1",
     # 0.2.1 is the first release with `vector_analysis_index::hnsw` (#207).
