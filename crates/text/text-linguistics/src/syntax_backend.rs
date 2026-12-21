@@ -60,14 +60,14 @@ pub struct SyntaxModelVersion {
 pub struct SyntaxProvenance {
     /// The backend (`stanza`).
     pub backend: String,
-    /// The backend's version (`1.15.0`).
+    /// The backend's version (`1.15.1`).
     pub backend_version: String,
     /// The models that ran, one per stage.
     pub models: Vec<SyntaxModelVersion>,
 }
 
 impl SyntaxProvenance {
-    /// A compact producer label, e.g. `stanza-1.15.0:de/combined_charlm`, naming the
+    /// A compact producer label, e.g. `stanza-1.15.1:de/combined_charlm`, naming the
     /// backend version and the POS/dependency package.
     pub fn producer(&self, language: &str) -> String {
         let package = self

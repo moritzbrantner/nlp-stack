@@ -16,7 +16,7 @@ describe("Stanza sidecar client", () => {
   });
 
   it("posts the Rust-built request unchanged and returns the answer", async () => {
-    const answer = { protocol: 1, stanza_version: "1.15.0", sentences: [] };
+    const answer = { protocol: 1, stanza_version: "1.15.1", sentences: [] };
     const fetchImpl = vi.fn(async () => jsonResponse(200, answer));
     await expect(analyzeWithStanzaSidecar("http://127.0.0.1:8765", request, { fetchImpl })).resolves.toEqual(answer);
     expect(fetchImpl).toHaveBeenCalledWith(

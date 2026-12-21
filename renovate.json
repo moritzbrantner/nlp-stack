@@ -3,5 +3,15 @@
   "extends": [
     "github>moritzbrantner/coding-agent-conventions"
   ],
-  "platformAutomerge": true
+  "platformAutomerge": true,
+  "packageRules": [
+    {
+      "description": "The Stanza pin also lives in sidecars/stanza/models.lock.json, text_linguistics::STANZA_VERSION and the recorded fixtures; sidecars/stanza/tests/test_pins.py fails until they move together, so never automerge it.",
+      "matchPackageNames": ["stanza"],
+      "automerge": false,
+      "prBodyNotes": [
+        "Stanza bump: also update `sidecars/stanza/models.lock.json` (`tools/lock_models.py`), `text_linguistics::STANZA_VERSION` and re-record `crates/text/text-linguistics/tests/fixtures/stanza` (see `sidecars/stanza/README.md`)."
+      ]
+    }
+  ]
 }

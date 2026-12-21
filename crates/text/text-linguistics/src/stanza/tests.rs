@@ -23,7 +23,7 @@ const MODELS: &str = r#"{"repository":"stanfordnlp/stanza-es","revision":"abc","
 
 fn response(tokens: &str) -> String {
     format!(
-        r#"{{"protocol":1,"stanza_version":"1.15.0","sentences":[{{"id":1,"language":"es","models":{MODELS},"tokens":[{tokens}]}}]}}"#
+        r#"{{"protocol":1,"stanza_version":"1.15.1","sentences":[{{"id":1,"language":"es","models":{MODELS},"tokens":[{tokens}]}}]}}"#
     )
 }
 
@@ -42,10 +42,10 @@ fn converts_code_point_offsets_to_utf8_byte_spans() {
     ));
     let result = decode_stanza_response(&request(text, &sentences), &body).unwrap();
     let sentence = &result[0];
-    assert_eq!(sentence.provenance.backend_version, "1.15.0");
+    assert_eq!(sentence.provenance.backend_version, "1.15.1");
     assert_eq!(
         sentence.provenance.producer("es"),
-        "stanza-1.15.0:es/combined_charlm"
+        "stanza-1.15.1:es/combined_charlm"
     );
     let spans = sentence
         .tokens
@@ -94,9 +94,9 @@ fn refuses_a_response_that_leaves_source_words_uncovered() {
 fn refuses_other_versions_and_mismatched_sentences() {
     let text = "El niño.";
     let sentences = [sentence(text, 1, 0, text.len(), "es")];
-    let other_version = response("").replace("1.15.0", "1.14.0");
+    let other_version = response("").replace("1.15.1", "1.14.0");
     let error = decode_stanza_response(&request(text, &sentences), &other_version).unwrap_err();
-    assert!(error.to_string().contains("pins 1.15.0"), "{error}");
+    assert!(error.to_string().contains("pins 1.15.1"), "{error}");
     let other_sentence = [sentence(text, 0, 0, text.len(), "es")];
     let error = decode_stanza_response(&request(text, &other_sentence), &response("")).unwrap_err();
     assert!(matches!(error, SyntaxBackendError::Protocol { .. }));

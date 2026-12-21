@@ -29,7 +29,7 @@ use crate::ud_model::parse_ud_feats;
 /// The sidecar protocol version this adapter speaks.
 pub const STANZA_PROTOCOL_VERSION: u32 = 1;
 /// The Stanza release the sidecar pins (`sidecars/stanza/pyproject.toml`).
-pub const STANZA_VERSION: &str = "1.15.0";
+pub const STANZA_VERSION: &str = "1.15.1";
 /// Languages the sidecar's models lock covers.
 pub const STANZA_LANGUAGES: &[&str] = &["en", "de", "es"];
 /// The sidecar's default address.

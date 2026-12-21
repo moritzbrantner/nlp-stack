@@ -1,6 +1,7 @@
 {
   "schema": 1,
-  "stanza_version": "1.15.0",
+  "stanza_version": "1.15.1",
+  "resources_version": "1.15.0",
   "resources": {
     "url": "https://raw.githubusercontent.com/stanfordnlp/stanza-resources/967b3ec9bc08ff876e351c4364f27455b3f0a2b6/resources_1.15.0.json",
     "bytes": 535107,

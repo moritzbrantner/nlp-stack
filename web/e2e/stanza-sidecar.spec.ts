@@ -34,7 +34,7 @@ test("shows real en/de/es syntax from the local Stanza sidecar", async ({ page }
     for (const operation of ["Lemma and morphology", "Part of speech", "Dependency syntax"]) {
       const row = card.getByRole("row", { name: new RegExp(`^${operation}`) });
       await expect(row.getByRole("cell").first()).toHaveText("Supported");
-      await expect(row).toContainText(`stanza-1.15.0:${language}/combined_charlm`);
+      await expect(row).toContainText(`stanza-1.15.1:${language}/combined_charlm`);
     }
     await expect(card).toContainText(`stanfordnlp/stanza-${language}@`);
   }
@@ -80,7 +80,7 @@ test("shows nested reported speech and belief from the Stanza parse", async ({ p
   await expect(first).toBeVisible({ timeout: 30_000 });
   const reporting = first.getByLabel("Reported speech and belief");
   await expect(reporting).toContainText("Supported");
-  await expect(reporting).toContainText("stanza-1.15.0:en/combined_charlm");
+  await expect(reporting).toContainText("stanza-1.15.1:en/combined_charlm");
 
   // Sarah — reports → (John — believes → "the river is polluted"), nested.
   const report = reporting.getByRole("listitem", { name: "speech construction: Sarah reports", exact: true });
