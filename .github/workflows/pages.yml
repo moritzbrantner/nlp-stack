@@ -51,7 +51,7 @@ jobs:
         uses: moritzbrantner/reusable-workflows/.github/actions/install-verified-wasm-cli@1d5d113f9c1cbfc2922c2c81b23b26e3a38b7e2e
         with:
           tool: wasm-pack
-          version: "0.14.0"
+          version: "0.15.2"
       - name: Install repository dependencies
         run: bun install --frozen-lockfile
       - name: Install Pages dependencies
