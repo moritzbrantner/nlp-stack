@@ -63,3 +63,43 @@ test("stops with the reason when the Stanza sidecar is not running", async ({ pa
   );
   await expect(page.getByRole("heading", { name: "Analysis", exact: true })).toHaveCount(0);
 });
+
+// #113: the nested report → belief → statement tree from a real Stanza parse.
+const reportingText = readFileSync(new URL("reporting-en.txt", fixtures), "utf8").trim();
+const reportingRecorded = readFileSync(new URL("reporting-en.json", fixtures), "utf8");
+
+test("shows nested reported speech and belief from the Stanza parse", async ({ page }) => {
+  await page.route(sidecar, (route) => route.fulfill({ status: 200, contentType: "application/json", body: reportingRecorded }));
+  await page.goto("/");
+  await page.getByLabel("Text to analyze").fill(reportingText);
+  await page.getByLabel(/Use the Stanza sidecar/).check();
+  await page.getByRole("button", { name: "Analyze text", exact: true }).click();
+  await page.getByRole("tab", { name: "Sentences" }).click();
+
+  const first = page.getByRole("article", { name: "Sentence 1: English (en)", exact: true });
+  await expect(first).toBeVisible({ timeout: 30_000 });
+  const reporting = first.getByLabel("Reported speech and belief");
+  await expect(reporting).toContainText("Supported");
+  await expect(reporting).toContainText("stanza-1.15.0:en/combined_charlm");
+
+  // Sarah — reports → (John — believes → "the river is polluted"), nested.
+  const report = reporting.getByRole("listitem", { name: "speech construction: Sarah reports", exact: true });
+  await expect(report).toContainText("content “John believes the river is polluted”");
+  const belief = report.getByRole("listitem", { name: "belief construction: John believes", exact: true });
+  await expect(belief).toContainText("content “the river is polluted”");
+  // UTF-8 byte span of the innermost content in the pasted text.
+  const inner = reportingText.indexOf("the river is polluted");
+  await expect(belief.locator(`[data-byte-start="${inner}"][data-byte-end="${inner + "the river is polluted".length}"]`)).toHaveText(
+    "the river is polluted",
+  );
+  // The report is not shown as Sarah's belief, and nothing claims endorsement.
+  await expect(reporting.getByRole("listitem", { name: /^belief construction: Sarah/ })).toHaveCount(0);
+  await expect(reporting).toContainText("does not say that a source endorses the content");
+
+  // A plain statement gets no reporting construction; a quotation stays speech.
+  const plain = page.getByRole("article", { name: "Sentence 2: English (en)", exact: true });
+  await expect(plain.getByLabel("Reported speech and belief")).toContainText("No reporting or belief construction in this sentence.");
+  const quoted = page.getByRole("article", { name: "Sentence 3: English (en)", exact: true }).getByLabel("Reported speech and belief");
+  await expect(quoted.getByRole("listitem", { name: "speech construction: John said", exact: true })).toContainText("quotation");
+  await expect(quoted.getByRole("listitem", { name: /^belief construction/ })).toHaveCount(0);
+});
