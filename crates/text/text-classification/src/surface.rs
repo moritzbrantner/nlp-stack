@@ -7,9 +7,9 @@ use runtime_core::{
 use serde::Deserialize;
 
 use crate::{
-    analyze_sentiment, classify_text, model_catalog, parse_task, schema_summary,
-    zero_shot_classify, SentimentRequest, TextClassificationLocalModelOptions,
-    TextClassificationRequest, ZeroShotClassificationRequest,
+    analyze_sentiment_with_context, classify_text_with_context, model_catalog, parse_task,
+    schema_summary, zero_shot_classify_with_context, SentimentRequest,
+    TextClassificationExecutionContext, TextClassificationRequest, ZeroShotClassificationRequest,
 };
 
 /// Returns the package surface exposed by every transport wrapper.
@@ -46,22 +46,28 @@ pub fn run_surface_operation(request: SurfaceRequest) -> Result<SurfaceResponse,
         "classification.models" => models_value(parse_input(request.input)?)?,
         "classification.schema" => schema_value(),
         "classification.classify" => {
-            let mut input: TextClassificationRequest = parse_input(request.input)?;
-            prefer_local_model_for_surface(&mut input.local_model);
-            serde_json::to_value(classify_text(input).map_err(|error| error.to_string())?)
-                .map_err(|error| error.to_string())?
+            let input: TextClassificationRequest = parse_input(request.input)?;
+            serde_json::to_value(
+                classify_text_with_context(input, &mut surface_context())
+                    .map_err(|error| error.to_string())?,
+            )
+            .map_err(|error| error.to_string())?
         }
         "classification.sentiment" => {
-            let mut input: SentimentRequest = parse_input(request.input)?;
-            prefer_local_model_for_surface(&mut input.local_model);
-            serde_json::to_value(analyze_sentiment(input).map_err(|error| error.to_string())?)
-                .map_err(|error| error.to_string())?
+            let input: SentimentRequest = parse_input(request.input)?;
+            serde_json::to_value(
+                analyze_sentiment_with_context(input, &mut surface_context())
+                    .map_err(|error| error.to_string())?,
+            )
+            .map_err(|error| error.to_string())?
         }
         "classification.zeroShot" => {
-            let mut input: ZeroShotClassificationRequest = parse_input(request.input)?;
-            prefer_local_model_for_surface(&mut input.local_model);
-            serde_json::to_value(zero_shot_classify(input).map_err(|error| error.to_string())?)
-                .map_err(|error| error.to_string())?
+            let input: ZeroShotClassificationRequest = parse_input(request.input)?;
+            serde_json::to_value(
+                zero_shot_classify_with_context(input, &mut surface_context())
+                    .map_err(|error| error.to_string())?,
+            )
+            .map_err(|error| error.to_string())?
         }
         operation => {
             return Err(runtime_core::SurfaceError::unsupported_operation(
@@ -180,20 +186,18 @@ fn parse_input<T: for<'de> Deserialize<'de>>(input: serde_json::Value) -> Result
     runtime_core::parse_surface_input(None, input)
 }
 
-fn prefer_local_model_for_surface(options: &mut Option<TextClassificationLocalModelOptions>) {
+/// The surface's execution policy: with `local-models`, run the local model and let the
+/// foundation defaults download missing bundles into `.model-runtime`.
+fn surface_context() -> TextClassificationExecutionContext<'static> {
     #[cfg(feature = "local-models")]
     {
-        if options.is_none() {
-            *options = Some(TextClassificationLocalModelOptions {
-                auto_download: Some(true),
-                download_progress: Some(true),
-                ..TextClassificationLocalModelOptions::default()
-            });
-        }
+        TextClassificationExecutionContext::with_local_models(
+            crate::ModelBundleResolveOptions::default(),
+        )
     }
     #[cfg(not(feature = "local-models"))]
     {
-        let _ = options;
+        TextClassificationExecutionContext::default()
     }
 }
 

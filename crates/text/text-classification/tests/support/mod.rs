@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use text_classification::{
-    zero_shot_classify, FallbackPolicy, ModelSelection, TextClassificationLocalModelOptions,
-    ZeroShotClassificationRequest,
+    zero_shot_classify_with_context, FallbackPolicy, ModelBundleResolveOptions, ModelSelection,
+    TextClassificationExecutionContext, ZeroShotClassificationRequest,
 };
 
 /// A bundle root holding `xenova-bart-large-mnli-onnx/main` with a placeholder model; the
@@ -53,22 +53,24 @@ pub fn fake_zero_shot_bundle_root(tag: &str) -> PathBuf {
 
 /// Runs local zero-shot against `bundle_root` with fallbacks disabled and returns the error.
 pub fn zero_shot_error(bundle_root: &Path) -> String {
-    zero_shot_classify(ZeroShotClassificationRequest {
-        text: "Rust package workflows".to_string(),
-        labels: vec!["software".to_string(), "music".to_string()],
-        hypothesis_template: "This text is about {}.".to_string(),
-        model: ModelSelection {
-            fallback_policy: FallbackPolicy::Error,
-            ..ModelSelection::default()
+    zero_shot_classify_with_context(
+        ZeroShotClassificationRequest {
+            text: "Rust package workflows".to_string(),
+            labels: vec!["software".to_string(), "music".to_string()],
+            hypothesis_template: "This text is about {}.".to_string(),
+            model: ModelSelection {
+                model_id: Some("xenova-bart-large-mnli-onnx".to_string()),
+                fallback_policy: FallbackPolicy::Error,
+                ..ModelSelection::default()
+            },
+            imported_predictions: Vec::new(),
         },
-        imported_predictions: Vec::new(),
-        local_model: Some(TextClassificationLocalModelOptions {
-            model_id: Some("xenova-bart-large-mnli-onnx".to_string()),
-            bundle_root: Some(bundle_root.to_path_buf()),
-            auto_download: Some(false),
-            ..TextClassificationLocalModelOptions::default()
+        &mut TextClassificationExecutionContext::with_local_models(ModelBundleResolveOptions {
+            bundle_root: bundle_root.to_path_buf(),
+            auto_download: false,
+            ..ModelBundleResolveOptions::default()
         }),
-    })
+    )
     .expect_err("zero-shot must fail without a usable ONNX Runtime")
     .to_string()
 }

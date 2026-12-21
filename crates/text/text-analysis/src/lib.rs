@@ -30,7 +30,6 @@ pub use semantic::{
 };
 use serde::{Deserialize, Serialize};
 pub use stats::enriched_text_stats;
-use text_classification::TextClassificationLocalModelOptions;
 use text_core::{
     DetailedTextStats, Paragraph, ScriptProfile, Sentence, TextAnnotationGraph, TextDocument,
     TextProcessingOptions, Token,
@@ -112,7 +111,10 @@ pub struct DocumentAnalysisOptions {
     pub embedding_depth: EmbeddingDepth,
     pub include_sparse_embedding: bool,
     pub classification_depth: ClassificationDepth,
-    pub classification_local_model: Option<TextClassificationLocalModelOptions>,
+    /// Execution policy for `ClassificationDepth::Backend`: the local classification
+    /// models are resolved with this foundation bundle policy. `None` runs no local model.
+    #[cfg(any(feature = "candle", feature = "onnx", feature = "model-bundles"))]
+    pub classification_local_models: Option<text_classification::ModelBundleResolveOptions>,
     pub classification_labels: Vec<String>,
     pub zero_shot_labels: Vec<String>,
 }
@@ -136,7 +138,8 @@ impl Default for DocumentAnalysisOptions {
             embedding_depth: EmbeddingDepth::Off,
             include_sparse_embedding: false,
             classification_depth: ClassificationDepth::Off,
-            classification_local_model: None,
+            #[cfg(any(feature = "candle", feature = "onnx", feature = "model-bundles"))]
+            classification_local_models: None,
             classification_labels: vec![
                 "technical".to_string(),
                 "media".to_string(),
@@ -161,12 +164,8 @@ impl DocumentAnalysisOptions {
                 download_progress: false,
             },
             classification_depth: ClassificationDepth::Backend,
-            classification_local_model: Some(TextClassificationLocalModelOptions {
-                bundle_root: Some(PathBuf::from(".model-runtime")),
-                auto_download: Some(false),
-                download_progress: Some(false),
-                ..TextClassificationLocalModelOptions::default()
-            }),
+            #[cfg(any(feature = "candle", feature = "onnx", feature = "model-bundles"))]
+            classification_local_models: Some(classification_bundles(false)),
             ..Self::default()
         }
     }
@@ -180,14 +179,20 @@ impl DocumentAnalysisOptions {
                 download_progress: true,
             },
             classification_depth: ClassificationDepth::Backend,
-            classification_local_model: Some(TextClassificationLocalModelOptions {
-                bundle_root: Some(PathBuf::from(".model-runtime")),
-                auto_download: Some(true),
-                download_progress: Some(true),
-                ..TextClassificationLocalModelOptions::default()
-            }),
+            #[cfg(any(feature = "candle", feature = "onnx", feature = "model-bundles"))]
+            classification_local_models: Some(classification_bundles(true)),
             ..Self::default()
         }
+    }
+}
+
+#[cfg(any(feature = "candle", feature = "onnx", feature = "model-bundles"))]
+fn classification_bundles(downloads: bool) -> text_classification::ModelBundleResolveOptions {
+    text_classification::ModelBundleResolveOptions {
+        bundle_root: PathBuf::from(".model-runtime"),
+        auto_download: downloads,
+        download_progress: downloads,
+        ..Default::default()
     }
 }
 
