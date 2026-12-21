@@ -2124,7 +2124,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-analysis"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "moenarch-model-runtime",
@@ -2143,7 +2143,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-analysis-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2153,7 +2153,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-analysis-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-analysis-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2176,7 +2176,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-classification"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-classification-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-classification-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2215,7 +2215,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-classification-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2228,7 +2228,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "moenarch-media-core",
@@ -2242,7 +2242,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-core-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-core-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-core-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-embeddings"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -2297,7 +2297,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-embeddings-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2307,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-embeddings-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2317,7 +2317,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-embeddings-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2330,7 +2330,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-generation"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "moenarch-data-inversion-core",
  "moenarch-runtime-core",
@@ -2341,7 +2341,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-generation-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2351,7 +2351,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-generation-linguistics"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "moenarch-data-inversion-core",
  "moenarch-runtime-core",
@@ -2364,7 +2364,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-generation-linguistics-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-generation-linguistics-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2384,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-generation-linguistics-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2397,7 +2397,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-generation-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2407,7 +2407,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-generation-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2420,7 +2420,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-index"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "moenarch-runtime-core",
  "moenarch-text-core",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-index-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-index-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "moenarch-runtime-core",
  "moenarch-text-index",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-index-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-lexical"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "moenarch-math-sparse-data",
@@ -2479,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-lexical-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-lexical-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2499,7 +2499,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-lexical-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2512,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-linguistics"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -2533,7 +2533,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-linguistics-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2543,7 +2543,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-linguistics-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2553,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-linguistics-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-question-answering"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "moenarch-media-core",
  "moenarch-model-runtime",
@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-question-answering-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-question-answering-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2604,7 +2604,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-question-answering-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2617,7 +2617,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-retrieval"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "moenarch-runtime-core",
@@ -2635,7 +2635,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-retrieval-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2645,7 +2645,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-retrieval-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2655,7 +2655,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-retrieval-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
@@ -2668,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-transcripts"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "moenarch-runtime-core",
  "moenarch-text-core",
@@ -2680,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-transcripts-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2690,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-transcripts-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "moenarch-runtime-core",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "moenarch-text-transcripts-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "moenarch-runtime-core",
