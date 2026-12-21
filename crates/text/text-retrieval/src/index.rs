@@ -15,7 +15,7 @@ use crate::ingestion::{chunk_document, validate_document, validate_ingestion_opt
 use crate::query::{
     normalize_query, requires_post_filter, search_filter_to_vector_filter, validate_query,
 };
-use crate::rerank::rerank_search_results;
+use crate::rerank::{rerank_documents_with_context, RerankRequest};
 use crate::{
     invalid_argument, DocumentChunk, IngestionOptions, RerankExecutionContext, SearchDocument,
     SearchFilter, SearchQuery, SearchResult,
@@ -200,8 +200,8 @@ impl<B: TextEmbedderBackend> RetrievalIndex<B> {
         let overfetch = query
             .hybrid
             .rerank_window
-            .max(query.top_k)
-            .max(query.top_k * 4);
+            .max(query.top_k.saturating_mul(4))
+            .min(self.chunks.len());
         let post_filter_limit = if filter.is_some_and(requires_post_filter) {
             self.chunks.len()
         } else {
@@ -267,27 +267,60 @@ impl<B: TextEmbedderBackend> RetrievalIndex<B> {
                 .then_with(|| right.3.total_cmp(&left.3))
                 .then_with(|| left.0.chunk_id.cmp(&right.0.chunk_id))
         });
-        if !query.hybrid.rerank {
-            ranked.truncate(query.top_k);
+        // Keep chunk payloads borrowed until the final order is known. A backend
+        // still sees the complete filtered candidate set in initial rank order.
+        let materialize = |index: usize, score, snippet| {
+            let (chunk, _, semantic_score, lexical_score) = ranked[index];
+            SearchResult {
+                chunk_id: chunk.chunk_id.clone(),
+                document_id: chunk.document_id.clone(),
+                score,
+                semantic_score,
+                lexical_score,
+                snippet,
+                metadata: chunk.metadata.clone(),
+            }
+        };
+        if !query.hybrid.rerank || ranked.is_empty() {
+            return Ok(ranked
+                .iter()
+                .take(query.top_k)
+                .enumerate()
+                .map(|(index, (chunk, score, ..))| {
+                    materialize(index, *score, self.build_snippet(chunk, &normalized_query))
+                })
+                .collect());
         }
-        let mut results = ranked
+        let response = rerank_documents_with_context(
+            RerankRequest {
+                query: query.text.clone(),
+                documents: ranked
+                    .iter()
+                    .map(|(chunk, ..)| self.build_snippet(chunk, &normalized_query))
+                    .collect(),
+                top_k: query.top_k,
+                imported_scores: ranked.iter().map(|(_, score, ..)| *score).collect(),
+            },
+            context,
+        )?;
+        Ok(response
+            .results
             .into_iter()
-            .map(
-                |(chunk, score, semantic_score, lexical_score)| SearchResult {
-                    chunk_id: chunk.chunk_id.clone(),
-                    document_id: chunk.document_id.clone(),
-                    score,
-                    semantic_score,
-                    lexical_score,
-                    snippet: self.build_snippet(chunk, &normalized_query),
-                    metadata: chunk.metadata.clone(),
-                },
-            )
-            .collect::<Vec<_>>();
-        if query.hybrid.rerank {
-            rerank_search_results(&query.text, &mut results, query.top_k, context)?;
-        }
-        Ok(results)
+            .map(|hit| {
+                let mut result = materialize(hit.index, hit.score, hit.document);
+                if let Some(runtime) = hit.runtime {
+                    result
+                        .metadata
+                        .insert("rerank_runtime".to_string(), runtime);
+                }
+                if let Some(model_id) = hit.model_id {
+                    result
+                        .metadata
+                        .insert("rerank_model_id".to_string(), model_id);
+                }
+                result
+            })
+            .collect())
     }
 
     /// Returns related chunks.
