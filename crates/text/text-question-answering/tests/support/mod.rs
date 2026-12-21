@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use text_question_answering::{
-    answer_question, QuestionAnsweringFallbackPolicy, QuestionAnsweringLocalModelOptions,
-    QuestionAnsweringRequest,
+    answer_question_with_context, ModelBundleResolveOptions, ModelSelection,
+    QuestionAnsweringExecutionContext, QuestionAnsweringFallbackPolicy, QuestionAnsweringRequest,
 };
 
 /// A bundle root holding `roberta-base-squad2-onnx/main` with a placeholder model; the
@@ -54,20 +54,24 @@ pub fn fake_qa_bundle_root(tag: &str) -> PathBuf {
 /// Runs local QA against `bundle_root` with the heuristic fallback disabled and returns the
 /// error.
 pub fn qa_error(bundle_root: &Path) -> String {
-    answer_question(QuestionAnsweringRequest {
-        question: "Who wrote the parser?".to_string(),
-        context: "Ada wrote the parser in Rust.".to_string(),
-        top_k: 1,
-        model: Default::default(),
-        imported_predictions: Vec::new(),
-        local_model: Some(QuestionAnsweringLocalModelOptions {
-            model_id: Some("roberta-base-squad2-onnx".to_string()),
-            bundle_root: Some(bundle_root.to_path_buf()),
-            auto_download: Some(false),
-            ..QuestionAnsweringLocalModelOptions::default()
+    answer_question_with_context(
+        QuestionAnsweringRequest {
+            question: "Who wrote the parser?".to_string(),
+            context: "Ada wrote the parser in Rust.".to_string(),
+            top_k: 1,
+            model: ModelSelection {
+                model_id: Some("roberta-base-squad2-onnx".to_string()),
+                ..ModelSelection::default()
+            },
+            imported_predictions: Vec::new(),
+            fallback_policy: Some(QuestionAnsweringFallbackPolicy::Error),
+        },
+        &mut QuestionAnsweringExecutionContext::with_local_models(ModelBundleResolveOptions {
+            bundle_root: bundle_root.to_path_buf(),
+            auto_download: false,
+            ..ModelBundleResolveOptions::default()
         }),
-        fallback_policy: Some(QuestionAnsweringFallbackPolicy::Error),
-    })
+    )
     .expect_err("QA must fail without a usable ONNX Runtime")
     .to_string()
 }

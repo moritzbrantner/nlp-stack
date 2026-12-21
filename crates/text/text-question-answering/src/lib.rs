@@ -7,9 +7,13 @@ pub mod surface;
 mod tokenizer;
 
 use std::collections::BTreeMap;
+#[cfg(feature = "local-onnx")]
 use std::path::PathBuf;
 
 use media_core::{DetectError, Result};
+/// Foundation bundle policy consumed by [`QuestionAnsweringExecutionContext`].
+#[cfg(feature = "local-onnx")]
+pub use model_runtime::ModelBundleResolveOptions;
 #[cfg(feature = "local-onnx")]
 pub use models::OnnxQuestionAnswerer;
 pub use models::{QuestionAnsweringBackend, QuestionAnsweringDecodeOptions, RawPrediction};
@@ -50,36 +54,6 @@ pub struct ModelSelection {
     pub runtime: Option<QuestionAnsweringRuntime>,
 }
 
-/// Local model options for default ONNX question answering.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct QuestionAnsweringLocalModelOptions {
-    /// Optional preset id; defaults to `roberta-base-squad2-onnx`.
-    #[serde(default)]
-    pub model_id: Option<String>,
-    /// Bundle root; defaults to `.model-runtime`.
-    #[serde(default)]
-    pub bundle_root: Option<PathBuf>,
-    /// Whether missing bundles may be downloaded.
-    #[serde(default)]
-    pub auto_download: Option<bool>,
-    /// Whether downloads should report progress.
-    #[serde(default)]
-    pub download_progress: Option<bool>,
-    /// Optional Hugging Face cache directory.
-    #[serde(default)]
-    pub cache_dir: Option<PathBuf>,
-    /// Optional Hugging Face token.
-    #[serde(default)]
-    pub hf_token: Option<String>,
-    /// Maximum download retries.
-    #[serde(default)]
-    pub max_retries: Option<usize>,
-    /// Whether to overwrite materialized bundle files.
-    #[serde(default)]
-    pub overwrite: Option<bool>,
-}
-
 /// Behavior when local QA cannot run. There is no heuristic answer fallback: the
 /// former `heuristicIfUnavailable` policy was removed (#186).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -90,11 +64,41 @@ pub enum QuestionAnsweringFallbackPolicy {
     Error,
 }
 
-/// Caller-supplied native or external runtime backend for QA execution.
+/// Execution configuration for QA: a caller-supplied backend and the local model bundle
+/// policy. Requests stay backend-neutral; where a model comes from (bundle root,
+/// downloads, cache, credentials, retries) is configured here, not in the request.
+///
+/// Build it with `..Default::default()` so the feature-gated `local_models` field does
+/// not break struct literals when another crate enables `local-onnx`.
 #[derive(Default)]
 pub struct QuestionAnsweringExecutionContext<'a> {
     /// Optional question-answering backend.
     pub qa: Option<&'a mut dyn QuestionAnsweringBackend>,
+    /// Bundle policy for the local ONNX model (selected by [`ModelSelection::model_id`],
+    /// default `roberta-base-squad2-onnx`) that runs when no backend or imported
+    /// predictions are supplied. `None` uses the foundation defaults.
+    #[cfg(feature = "local-onnx")]
+    pub local_models: Option<model_runtime::ModelBundleResolveOptions>,
+}
+
+impl<'a> QuestionAnsweringExecutionContext<'a> {
+    /// Context that answers with `qa` instead of the local model.
+    #[allow(clippy::needless_update)] // `local_models` exists only with `local-onnx`
+    pub fn with_backend(qa: &'a mut dyn QuestionAnsweringBackend) -> Self {
+        Self {
+            qa: Some(qa),
+            ..Self::default()
+        }
+    }
+
+    /// Context that resolves the local model with `options`.
+    #[cfg(feature = "local-onnx")]
+    pub fn with_local_models(options: model_runtime::ModelBundleResolveOptions) -> Self {
+        Self {
+            local_models: Some(options),
+            ..Self::default()
+        }
+    }
 }
 
 /// Model metadata for UI and CLI discovery.
@@ -174,9 +178,6 @@ pub struct QuestionAnsweringRequest {
     /// Imported span predictions.
     #[serde(default)]
     pub imported_predictions: Vec<ImportedAnswerPrediction>,
-    /// Local model configuration for default native execution.
-    #[serde(default)]
-    pub local_model: Option<QuestionAnsweringLocalModelOptions>,
     /// Fallback policy when native execution is unavailable.
     #[serde(default)]
     pub fallback_policy: Option<QuestionAnsweringFallbackPolicy>,
@@ -265,9 +266,6 @@ pub struct RetrievalQuestionAnsweringRequest {
     /// Model selection for backend execution.
     #[serde(default)]
     pub model: ModelSelection,
-    /// Local model configuration for default native execution.
-    #[serde(default)]
-    pub local_model: Option<QuestionAnsweringLocalModelOptions>,
     /// Fallback policy when native execution is unavailable.
     #[serde(default)]
     pub fallback_policy: Option<QuestionAnsweringFallbackPolicy>,
@@ -315,9 +313,6 @@ pub struct TextIndexQuestionAnsweringRequest {
     /// Model selection for backend execution.
     #[serde(default)]
     pub model: ModelSelection,
-    /// Local model configuration for default native execution.
-    #[serde(default)]
-    pub local_model: Option<QuestionAnsweringLocalModelOptions>,
     /// Fallback policy when native execution is unavailable.
     #[serde(default)]
     pub fallback_policy: Option<QuestionAnsweringFallbackPolicy>,
@@ -440,10 +435,11 @@ pub fn answer_question_with_context(
             answers,
         });
     }
-    answer_question(request)
+    run_local_qa(&request, context)
 }
 
-/// Handles QA from imported predictions or returns a typed unsupported-runtime error.
+/// Answers from imported predictions, or runs the local ONNX model with the foundation
+/// default bundle policy. Use [`answer_question_with_context`] to choose the policy.
 pub fn answer_question(request: QuestionAnsweringRequest) -> Result<QuestionAnsweringResponse> {
     ensure_non_empty(&request.question, "question")?;
     ensure_non_empty(&request.context, "context")?;
@@ -479,7 +475,7 @@ pub fn answer_question(request: QuestionAnsweringRequest) -> Result<QuestionAnsw
     }
 
     // No heuristic answer fallback: a missing or unloadable model is an error.
-    run_local_qa(&request)
+    run_local_qa(&request, &QuestionAnsweringExecutionContext::default())
 }
 
 /// Runs multiple imported-span QA requests and returns item-level errors.
@@ -589,56 +585,23 @@ pub fn answer_question_with_retrieval_index<B: TextEmbedderBackend>(
     let retrieved_context = RetrievedContext::from_search_results(&retrieved_chunks, index);
     let context_text = retrieved_context.context_text.clone();
 
-    let (runtime, answers) = if !request.imported_predictions.is_empty() || context.qa.is_some() {
-        let qa_response = if context.qa.is_some() && request.imported_predictions.is_empty() {
-            answer_question_with_context(
-                QuestionAnsweringRequest {
-                    question: request.question.clone(),
-                    context: context_text.clone(),
-                    top_k: request.top_k_answers,
-                    model: request.model.clone(),
-                    imported_predictions: Vec::new(),
-                    local_model: request.local_model.clone(),
-                    fallback_policy: request.fallback_policy,
-                },
-                context,
-            )?
-        } else {
-            answer_question(QuestionAnsweringRequest {
-                question: request.question.clone(),
-                context: context_text.clone(),
-                top_k: request.top_k_answers,
-                model: request.model.clone(),
-                imported_predictions: request.imported_predictions.clone(),
-                local_model: request.local_model.clone(),
-                fallback_policy: request.fallback_policy,
-            })?
-        };
-        let runtime = qa_response.runtime;
-        let answers = qa_response
-            .answers
-            .into_iter()
-            .map(|answer| retrieved_context.cited_answer_from_prediction(answer))
-            .collect::<Vec<_>>();
-        (runtime, answers)
-    } else {
-        let qa_response = answer_question(QuestionAnsweringRequest {
+    let qa_response = answer_question_with_context(
+        QuestionAnsweringRequest {
             question: request.question.clone(),
-            context: context_text.clone(),
+            context: context_text,
             top_k: request.top_k_answers,
             model: request.model.clone(),
-            imported_predictions: Vec::new(),
-            local_model: request.local_model.clone(),
+            imported_predictions: request.imported_predictions.clone(),
             fallback_policy: request.fallback_policy,
-        })?;
-        let runtime = qa_response.runtime;
-        let answers = qa_response
-            .answers
-            .into_iter()
-            .map(|answer| retrieved_context.cited_answer_from_prediction(answer))
-            .collect::<Vec<_>>();
-        (runtime, answers)
-    };
+        },
+        context,
+    )?;
+    let runtime = qa_response.runtime;
+    let answers = qa_response
+        .answers
+        .into_iter()
+        .map(|answer| retrieved_context.cited_answer_from_prediction(answer))
+        .collect::<Vec<_>>();
 
     Ok(RetrievalQuestionAnsweringResponse {
         accepted: true,
@@ -692,30 +655,17 @@ pub fn answer_question_with_text_index_context(
     }
     let retrieved_context = RetrievedContext::from_index_results(&retrieved_chunks);
     let context_text = retrieved_context.context_text.clone();
-    let qa_response = if context.qa.is_some() && request.imported_predictions.is_empty() {
-        answer_question_with_context(
-            QuestionAnsweringRequest {
-                question: request.question.clone(),
-                context: context_text.clone(),
-                top_k: request.top_k_answers,
-                model: request.model.clone(),
-                imported_predictions: Vec::new(),
-                local_model: request.local_model.clone(),
-                fallback_policy: request.fallback_policy,
-            },
-            context,
-        )?
-    } else {
-        answer_question(QuestionAnsweringRequest {
+    let qa_response = answer_question_with_context(
+        QuestionAnsweringRequest {
             question: request.question.clone(),
             context: context_text,
             top_k: request.top_k_answers,
             model: request.model.clone(),
             imported_predictions: request.imported_predictions.clone(),
-            local_model: request.local_model.clone(),
             fallback_policy: request.fallback_policy,
-        })?
-    };
+        },
+        context,
+    )?;
     let runtime = qa_response.runtime;
     let answers = qa_response
         .answers
@@ -761,44 +711,23 @@ fn unsupported_runtime<T>(message: &str) -> Result<T> {
     )))
 }
 
-fn run_local_qa(request: &QuestionAnsweringRequest) -> Result<QuestionAnsweringResponse> {
+fn run_local_qa(
+    request: &QuestionAnsweringRequest,
+    context: &QuestionAnsweringExecutionContext<'_>,
+) -> Result<QuestionAnsweringResponse> {
     #[cfg(feature = "local-onnx")]
     {
-        use model_runtime::{ModelBundleResolveOptions, ModelPreset};
+        use model_runtime::ModelPreset;
 
-        let model_id = request
-            .local_model
-            .as_ref()
-            .and_then(|options| options.model_id.clone())
-            .or_else(|| request.model.model_id.clone())
-            .unwrap_or_else(|| {
-                ModelPreset::OnnxCommunityRobertaBaseSquad2
-                    .as_str()
-                    .to_string()
-            });
+        let model_id = request.model.model_id.clone().unwrap_or_else(|| {
+            ModelPreset::OnnxCommunityRobertaBaseSquad2
+                .as_str()
+                .to_string()
+        });
         let preset = model_id
             .parse::<ModelPreset>()
             .map_err(|error| DetectError::InvalidArgument(error.to_string()))?;
-        let mut resolve_options = ModelBundleResolveOptions::default();
-        if let Some(local) = &request.local_model {
-            if let Some(bundle_root) = &local.bundle_root {
-                resolve_options.bundle_root = bundle_root.clone();
-            }
-            if let Some(auto_download) = local.auto_download {
-                resolve_options.auto_download = auto_download;
-            }
-            if let Some(download_progress) = local.download_progress {
-                resolve_options.download_progress = download_progress;
-            }
-            resolve_options.cache_dir = local.cache_dir.clone();
-            resolve_options.hf_token = local.hf_token.clone();
-            if let Some(max_retries) = local.max_retries {
-                resolve_options.max_retries = max_retries;
-            }
-            if let Some(overwrite) = local.overwrite {
-                resolve_options.overwrite = overwrite;
-            }
-        }
+        let resolve_options = context.local_models.clone().unwrap_or_default();
         let qa = local_question_answerer(preset, &resolve_options)?;
         let mut qa = qa
             .lock()
@@ -833,7 +762,7 @@ fn run_local_qa(request: &QuestionAnsweringRequest) -> Result<QuestionAnsweringR
     }
     #[cfg(not(feature = "local-onnx"))]
     {
-        let _ = request;
+        let _ = (request, context);
         unsupported_runtime(
             "native question answering is server-only and requires the `local-onnx` feature",
         )
@@ -969,7 +898,6 @@ mod tests {
                     attributes: BTreeMap::new(),
                 },
             ],
-            local_model: None,
             fallback_policy: None,
         })
         .expect("answer");
@@ -979,7 +907,7 @@ mod tests {
     #[test]
     fn context_qa_uses_supplied_backend() {
         let mut qa = FakeQa;
-        let mut context = QuestionAnsweringExecutionContext { qa: Some(&mut qa) };
+        let mut context = QuestionAnsweringExecutionContext::with_backend(&mut qa);
         let response = answer_question_with_context(
             QuestionAnsweringRequest {
                 question: "Who?".to_string(),
@@ -987,7 +915,6 @@ mod tests {
                 top_k: 1,
                 model: ModelSelection::default(),
                 imported_predictions: Vec::new(),
-                local_model: None,
                 fallback_policy: None,
             },
             &mut context,
@@ -1010,19 +937,29 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let result = answer_question(QuestionAnsweringRequest {
-            question: "Which ownership model?".to_string(),
-            context: "Rust has ownership and deterministic package workflows.".to_string(),
-            top_k: 1,
-            model: ModelSelection::default(),
-            imported_predictions: Vec::new(),
-            local_model: Some(QuestionAnsweringLocalModelOptions {
-                auto_download: Some(false),
-                bundle_root: Some(bundle_root),
-                ..QuestionAnsweringLocalModelOptions::default()
-            }),
-            fallback_policy: None,
-        });
+        #[cfg(feature = "local-onnx")]
+        let mut context =
+            QuestionAnsweringExecutionContext::with_local_models(ModelBundleResolveOptions {
+                auto_download: false,
+                bundle_root,
+                ..ModelBundleResolveOptions::default()
+            });
+        #[cfg(not(feature = "local-onnx"))]
+        let mut context = {
+            let _ = bundle_root;
+            QuestionAnsweringExecutionContext::default()
+        };
+        let result = answer_question_with_context(
+            QuestionAnsweringRequest {
+                question: "Which ownership model?".to_string(),
+                context: "Rust has ownership and deterministic package workflows.".to_string(),
+                top_k: 1,
+                model: ModelSelection::default(),
+                imported_predictions: Vec::new(),
+                fallback_policy: None,
+            },
+            &mut context,
+        );
         assert!(result.is_err());
         assert!(
             serde_json::from_value::<QuestionAnsweringFallbackPolicy>(serde_json::json!(
@@ -1041,7 +978,6 @@ mod tests {
             top_k_answers: 1,
             imported_predictions: Vec::new(),
             model: ModelSelection::default(),
-            local_model: None,
             fallback_policy: None,
         })
         .expect_err("no embedding model");
@@ -1085,7 +1021,6 @@ mod tests {
                 attributes: BTreeMap::new(),
             }],
             model: ModelSelection::default(),
-            local_model: None,
             fallback_policy: None,
         };
         let response = answer_question_with_retrieval_index(
@@ -1127,7 +1062,6 @@ mod tests {
                 attributes: BTreeMap::new(),
             }],
             model: ModelSelection::default(),
-            local_model: None,
             fallback_policy: None,
         })
         .expect("text-index qa");
@@ -1153,7 +1087,7 @@ mod tests {
             expected_context: Some(far_answer.to_string()),
             answer: Some(far_answer.to_string()),
         };
-        let mut context = QuestionAnsweringExecutionContext { qa: Some(&mut qa) };
+        let mut context = QuestionAnsweringExecutionContext::with_backend(&mut qa);
 
         let response = answer_question_with_text_index_context(
             TextIndexQuestionAnsweringRequest {
@@ -1168,7 +1102,6 @@ mod tests {
                 top_k_answers: 1,
                 imported_predictions: Vec::new(),
                 model: ModelSelection::default(),
-                local_model: None,
                 fallback_policy: None,
             },
             &mut context,
@@ -1195,7 +1128,7 @@ mod tests {
             expected_context: Some(answer.to_string()),
             answer: Some(answer.to_string()),
         };
-        let mut context = QuestionAnsweringExecutionContext { qa: Some(&mut qa) };
+        let mut context = QuestionAnsweringExecutionContext::with_backend(&mut qa);
 
         let response = answer_question_with_text_index_context(
             TextIndexQuestionAnsweringRequest {
@@ -1213,7 +1146,6 @@ mod tests {
                 top_k_answers: 1,
                 imported_predictions: Vec::new(),
                 model: ModelSelection::default(),
-                local_model: None,
                 fallback_policy: None,
             },
             &mut context,
@@ -1256,7 +1188,7 @@ mod tests {
             expected_context: None,
             answer: None,
         };
-        let mut context = QuestionAnsweringExecutionContext { qa: Some(&mut qa) };
+        let mut context = QuestionAnsweringExecutionContext::with_backend(&mut qa);
 
         let response = answer_question_with_retrieval_index(
             RetrievalQuestionAnsweringRequest {
@@ -1266,7 +1198,6 @@ mod tests {
                 top_k_answers: 1,
                 imported_predictions: Vec::new(),
                 model: ModelSelection::default(),
-                local_model: None,
                 fallback_policy: None,
             },
             &index,
@@ -1297,7 +1228,6 @@ mod tests {
                         label: None,
                         attributes: BTreeMap::new(),
                     }],
-                    local_model: None,
                     fallback_policy: None,
                 },
                 QuestionAnsweringRequest {
@@ -1306,7 +1236,6 @@ mod tests {
                     top_k: 1,
                     model: ModelSelection::default(),
                     imported_predictions: Vec::new(),
-                    local_model: None,
                     fallback_policy: None,
                 },
             ],
