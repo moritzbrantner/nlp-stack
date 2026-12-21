@@ -6,7 +6,9 @@ use runtime_core::{
 };
 use serde::Deserialize;
 use text_generation::{MarkovChain, MarkovInputMode, TextSynthesisOptions};
-use text_linguistics::{analyze_text, LinguisticAnalysis, LinguisticAnalysisOptions};
+use text_linguistics::{
+    analyze_text, LinguisticAnalysis, LinguisticAnalysisError, LinguisticAnalysisOptions,
+};
 
 use crate::{
     analysis_tokens, synthesize_from_analysis, terms_from_analysis, LinguisticMarkovTraining,
@@ -61,11 +63,15 @@ pub fn run_surface_operation(request: SurfaceRequest) -> Result<SurfaceResponse,
     let operation = request.operation.clone();
     let value = match request.operation.as_str() {
         "describe" => describe_value(request.input),
-        "generationLinguistics.analysisTerms" => analysis_terms_value(parse_input(request.input)?)?,
-        "generationLinguistics.synthesizeFromAnalysis" => {
-            synthesize_value(parse_input(request.input)?)?
+        "generationLinguistics.analysisTerms" => {
+            analysis_terms_value(operation.as_str(), parse_input(request.input)?)?
         }
-        "generationLinguistics.trainAnalysis" => train_value(parse_input(request.input)?)?,
+        "generationLinguistics.synthesizeFromAnalysis" => {
+            synthesize_value(operation.as_str(), parse_input(request.input)?)?
+        }
+        "generationLinguistics.trainAnalysis" => {
+            train_value(operation.as_str(), parse_input(request.input)?)?
+        }
         operation => {
             return Err(runtime_core::SurfaceError::unsupported_operation(
                 operation,
@@ -169,8 +175,11 @@ struct TrainAnalysisRequest {
     order: usize,
 }
 
-fn analysis_terms_value(request: AnalysisTextRequest) -> Result<serde_json::Value, String> {
-    let analysis = model_analysis("generationLinguistics.analysisTerms", &request.text)?;
+fn analysis_terms_value(
+    operation: &str,
+    request: AnalysisTextRequest,
+) -> Result<serde_json::Value, String> {
+    let analysis = model_analysis(operation, &request.text)?;
     Ok(serde_json::json!({
         "terms": terms_from_analysis(&analysis),
         "language": analysis.language.primary.map(|prediction| prediction.language),
@@ -184,8 +193,11 @@ fn analysis_terms_value(request: AnalysisTextRequest) -> Result<serde_json::Valu
     }))
 }
 
-fn synthesize_value(request: SynthesizeAnalysisRequest) -> Result<serde_json::Value, String> {
-    let analysis = model_analysis("generationLinguistics.synthesize", &request.text)?;
+fn synthesize_value(
+    operation: &str,
+    request: SynthesizeAnalysisRequest,
+) -> Result<serde_json::Value, String> {
+    let analysis = model_analysis(operation, &request.text)?;
     let generated = synthesize_from_analysis(
         request
             .id
@@ -210,9 +222,12 @@ fn synthesize_value(request: SynthesizeAnalysisRequest) -> Result<serde_json::Va
     }))
 }
 
-fn train_value(request: TrainAnalysisRequest) -> Result<serde_json::Value, String> {
+fn train_value(
+    operation: &str,
+    request: TrainAnalysisRequest,
+) -> Result<serde_json::Value, String> {
     let mode = parse_mode(&request.mode)?;
-    let analysis = model_analysis("generationLinguistics.trainAnalysis", &request.text)?;
+    let analysis = model_analysis(operation, &request.text)?;
     let mut chain = MarkovChain::new(request.order).map_err(|error| error.to_string())?;
     chain.train_analysis(&analysis, mode);
     Ok(serde_json::json!({
@@ -236,7 +251,17 @@ fn model_analysis(operation: &str, text: &str) -> Result<LinguisticAnalysis, Str
         )
         .to_error_string());
     }
-    analyze_text(text, &LinguisticAnalysisOptions::default()).map_err(|error| error.to_string())
+    analyze_text(text, &LinguisticAnalysisOptions::default()).map_err(|error| match error {
+        LinguisticAnalysisError::ModelRequired { hint, .. } => {
+            runtime_core::SurfaceError::missing_dependency(
+                Some(operation),
+                "linguistic models",
+                hint,
+            )
+            .to_error_string()
+        }
+        other => other.to_string(),
+    })
 }
 
 fn parse_mode(mode: &str) -> Result<MarkovInputMode, String> {

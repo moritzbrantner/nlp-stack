@@ -7,8 +7,8 @@ use runtime_core::{
 use serde::Deserialize;
 
 use crate::{
-    LanguageDetectionOptions, LanguageDetector, LanguageProfile, LinguisticAnalysis, TextNlpConfig,
-    TextNlpPipeline,
+    LanguageDetectionOptions, LanguageDetector, LanguageProfile, LinguisticAnalysis,
+    LinguisticAnalysisError, TextNlpConfig, TextNlpPipeline,
 };
 
 /// Returns the package surface exposed by every transport wrapper.
@@ -40,8 +40,8 @@ pub fn run_surface_operation(request: SurfaceRequest) -> Result<SurfaceResponse,
     let operation = request.operation.clone();
     let value = match request.operation.as_str() {
         "describe" => describe_value(request.input),
-        "linguistics.analyze" => analyze_value(parse_input(request.input)?)?,
-        "linguistics.entities" => entities_value(parse_input(request.input)?)?,
+        "linguistics.analyze" => analyze_value(operation.as_str(), parse_input(request.input)?)?,
+        "linguistics.entities" => entities_value(operation.as_str(), parse_input(request.input)?)?,
         "linguistics.language" => language_detection_value(parse_input(request.input)?)?,
         operation => {
             return Err(runtime_core::SurfaceError::unsupported_operation(
@@ -140,8 +140,8 @@ struct LanguageRequest {
     min_tokens_for_decision: Option<usize>,
 }
 
-fn analyze_value(request: AnalyzeRequest) -> Result<serde_json::Value, String> {
-    let analysis = analyze_request(&request)?;
+fn analyze_value(operation: &str, request: AnalyzeRequest) -> Result<serde_json::Value, String> {
+    let analysis = analyze_request(operation, &request)?;
     Ok(analysis_projection(analysis))
 }
 
@@ -165,8 +165,8 @@ fn language_detection_value(request: LanguageRequest) -> Result<serde_json::Valu
     Ok(language_profile_value(detector.detect_text(&request.text)))
 }
 
-fn entities_value(request: AnalyzeRequest) -> Result<serde_json::Value, String> {
-    let analysis = analyze_request(&request)?;
+fn entities_value(operation: &str, request: AnalyzeRequest) -> Result<serde_json::Value, String> {
+    let analysis = analyze_request(operation, &request)?;
     Ok(serde_json::json!({
         "language": language_value(&analysis),
         "entities": entity_values(&analysis),
@@ -179,7 +179,10 @@ fn entities_value(request: AnalyzeRequest) -> Result<serde_json::Value, String> 
     }))
 }
 
-fn analyze_request(request: &AnalyzeRequest) -> Result<LinguisticAnalysis, String> {
+fn analyze_request(
+    operation: &str,
+    request: &AnalyzeRequest,
+) -> Result<LinguisticAnalysis, String> {
     let mut config = match request.profile.as_str() {
         "fast" => TextNlpConfig::fast(),
         "standard" | "balanced" => TextNlpConfig::balanced(),
@@ -190,20 +193,30 @@ fn analyze_request(request: &AnalyzeRequest) -> Result<LinguisticAnalysis, Strin
         config.options.processing.language = Some(language.clone());
         config.options.language_detection.sentence_level = false;
     }
-    ensure_models_available()?;
+    ensure_models_available(operation)?;
     TextNlpPipeline::new(config)
         .analyze_text(&request.text)
-        .map_err(|error| error.to_string())
+        .map_err(|error| match error {
+            LinguisticAnalysisError::ModelRequired { hint, .. } => {
+                runtime_core::SurfaceError::missing_dependency(
+                    Some(operation),
+                    "linguistic models",
+                    hint,
+                )
+                .to_error_string()
+            }
+            other => other.to_string(),
+        })
 }
 
 /// Named entities, morphology and dependency syntax need the Candle models; a build
 /// without them fails up front instead of returning heuristic or empty layers.
-fn ensure_models_available() -> Result<(), String> {
+fn ensure_models_available(operation: &str) -> Result<(), String> {
     if crate::local_models_compiled() {
         return Ok(());
     }
     Err(runtime_core::SurfaceError::missing_dependency(
-        Some("linguistics.analyze"),
+        Some(operation),
         "linguistic models",
         "named entities, morphology and dependency syntax need the NER and UD models: build text-linguistics with the `candle` and `model-bundles` features and provide the model bundles; no heuristic fallback exists",
     )

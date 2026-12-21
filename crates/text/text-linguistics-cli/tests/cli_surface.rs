@@ -17,11 +17,19 @@ fn cli_adapter_runs_default_workflow() {
 }
 
 #[test]
-fn cli_adapter_reports_model_required_for_analysis() {
-    let error = text_linguistics_cli::run_operation(
-        "linguistics.analyze",
-        serde_json::json!({"text": "Alice presented the tokenizer roadmap in Berlin.", "profile": "fast"}),
-    )
-    .expect_err("no linguistic models in this build");
-    assert!(error.to_string().contains("missing_dependency"), "{error}");
+fn model_errors_identify_the_requested_operation() {
+    for operation in ["linguistics.analyze", "linguistics.entities"] {
+        let error = text_linguistics_cli::run_operation(
+            operation,
+            serde_json::json!({"text": "Alice presented the tokenizer roadmap in Berlin.", "profile": "fast"}),
+        )
+        .expect_err("no model bundles installed");
+        let typed = runtime_core::parse_surface_error(&error).unwrap_or_else(|| panic!("{error}"));
+        assert_eq!(typed.code, "missing_dependency");
+        assert_eq!(
+            typed.operation,
+            Some(runtime_core::OperationId::new(operation))
+        );
+        assert_eq!(typed.details["dependency"], "linguistic models");
+    }
 }
