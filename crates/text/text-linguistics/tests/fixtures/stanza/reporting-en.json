@@ -1,0 +1,465 @@
+{
+  "protocol": 1,
+  "sentences": [
+    {
+      "id": 0,
+      "language": "en",
+      "models": {
+        "packages": {
+          "depparse": "combined_charlm",
+          "lemma": "combined_nocharlm",
+          "mwt": "combined",
+          "pos": "combined_charlm",
+          "tokenize": "combined_nocharlm"
+        },
+        "repository": "stanfordnlp/stanza-en",
+        "revision": "4003b0a5a175588fd8f6cb17fde741350f5fd725"
+      },
+      "tokens": [
+        {
+          "end_char": 5,
+          "start_char": 0,
+          "text": "Sarah",
+          "words": [
+            {
+              "deprel": "nsubj",
+              "feats": "Number=Sing",
+              "head": 2,
+              "id": 1,
+              "lemma": "Sarah",
+              "text": "Sarah",
+              "upos": "PROPN",
+              "xpos": "NNP"
+            }
+          ]
+        },
+        {
+          "end_char": 13,
+          "start_char": 6,
+          "text": "reports",
+          "words": [
+            {
+              "deprel": "root",
+              "feats": "Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin",
+              "head": 0,
+              "id": 2,
+              "lemma": "report",
+              "text": "reports",
+              "upos": "VERB",
+              "xpos": "VBZ"
+            }
+          ]
+        },
+        {
+          "end_char": 18,
+          "start_char": 14,
+          "text": "that",
+          "words": [
+            {
+              "deprel": "mark",
+              "feats": null,
+              "head": 5,
+              "id": 3,
+              "lemma": "that",
+              "text": "that",
+              "upos": "SCONJ",
+              "xpos": "IN"
+            }
+          ]
+        },
+        {
+          "end_char": 23,
+          "start_char": 19,
+          "text": "John",
+          "words": [
+            {
+              "deprel": "nsubj",
+              "feats": "Number=Sing",
+              "head": 5,
+              "id": 4,
+              "lemma": "John",
+              "text": "John",
+              "upos": "PROPN",
+              "xpos": "NNP"
+            }
+          ]
+        },
+        {
+          "end_char": 32,
+          "start_char": 24,
+          "text": "believes",
+          "words": [
+            {
+              "deprel": "ccomp",
+              "feats": "Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin",
+              "head": 2,
+              "id": 5,
+              "lemma": "believe",
+              "text": "believes",
+              "upos": "VERB",
+              "xpos": "VBZ"
+            }
+          ]
+        },
+        {
+          "end_char": 36,
+          "start_char": 33,
+          "text": "the",
+          "words": [
+            {
+              "deprel": "det",
+              "feats": "Definite=Def|PronType=Art",
+              "head": 7,
+              "id": 6,
+              "lemma": "the",
+              "text": "the",
+              "upos": "DET",
+              "xpos": "DT"
+            }
+          ]
+        },
+        {
+          "end_char": 42,
+          "start_char": 37,
+          "text": "river",
+          "words": [
+            {
+              "deprel": "nsubj:pass",
+              "feats": "Number=Sing",
+              "head": 9,
+              "id": 7,
+              "lemma": "river",
+              "text": "river",
+              "upos": "NOUN",
+              "xpos": "NN"
+            }
+          ]
+        },
+        {
+          "end_char": 45,
+          "start_char": 43,
+          "text": "is",
+          "words": [
+            {
+              "deprel": "aux:pass",
+              "feats": "Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin",
+              "head": 9,
+              "id": 8,
+              "lemma": "be",
+              "text": "is",
+              "upos": "AUX",
+              "xpos": "VBZ"
+            }
+          ]
+        },
+        {
+          "end_char": 54,
+          "start_char": 46,
+          "text": "polluted",
+          "words": [
+            {
+              "deprel": "ccomp",
+              "feats": "Tense=Past|VerbForm=Part|Voice=Pass",
+              "head": 5,
+              "id": 9,
+              "lemma": "pollute",
+              "text": "polluted",
+              "upos": "VERB",
+              "xpos": "VBN"
+            }
+          ]
+        },
+        {
+          "end_char": 55,
+          "start_char": 54,
+          "text": ".",
+          "words": [
+            {
+              "deprel": "punct",
+              "feats": null,
+              "head": 2,
+              "id": 10,
+              "lemma": ".",
+              "text": ".",
+              "upos": "PUNCT",
+              "xpos": "."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "language": "en",
+      "models": {
+        "packages": {
+          "depparse": "combined_charlm",
+          "lemma": "combined_nocharlm",
+          "mwt": "combined",
+          "pos": "combined_charlm",
+          "tokenize": "combined_nocharlm"
+        },
+        "repository": "stanfordnlp/stanza-en",
+        "revision": "4003b0a5a175588fd8f6cb17fde741350f5fd725"
+      },
+      "tokens": [
+        {
+          "end_char": 3,
+          "start_char": 0,
+          "text": "The",
+          "words": [
+            {
+              "deprel": "det",
+              "feats": "Definite=Def|PronType=Art",
+              "head": 2,
+              "id": 1,
+              "lemma": "the",
+              "text": "The",
+              "upos": "DET",
+              "xpos": "DT"
+            }
+          ]
+        },
+        {
+          "end_char": 9,
+          "start_char": 4,
+          "text": "river",
+          "words": [
+            {
+              "deprel": "nsubj:pass",
+              "feats": "Number=Sing",
+              "head": 4,
+              "id": 2,
+              "lemma": "river",
+              "text": "river",
+              "upos": "NOUN",
+              "xpos": "NN"
+            }
+          ]
+        },
+        {
+          "end_char": 12,
+          "start_char": 10,
+          "text": "is",
+          "words": [
+            {
+              "deprel": "aux:pass",
+              "feats": "Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin",
+              "head": 4,
+              "id": 3,
+              "lemma": "be",
+              "text": "is",
+              "upos": "AUX",
+              "xpos": "VBZ"
+            }
+          ]
+        },
+        {
+          "end_char": 21,
+          "start_char": 13,
+          "text": "polluted",
+          "words": [
+            {
+              "deprel": "root",
+              "feats": "Tense=Past|VerbForm=Part|Voice=Pass",
+              "head": 0,
+              "id": 4,
+              "lemma": "pollute",
+              "text": "polluted",
+              "upos": "VERB",
+              "xpos": "VBN"
+            }
+          ]
+        },
+        {
+          "end_char": 22,
+          "start_char": 21,
+          "text": ".",
+          "words": [
+            {
+              "deprel": "punct",
+              "feats": null,
+              "head": 4,
+              "id": 5,
+              "lemma": ".",
+              "text": ".",
+              "upos": "PUNCT",
+              "xpos": "."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "language": "en",
+      "models": {
+        "packages": {
+          "depparse": "combined_charlm",
+          "lemma": "combined_nocharlm",
+          "mwt": "combined",
+          "pos": "combined_charlm",
+          "tokenize": "combined_nocharlm"
+        },
+        "repository": "stanfordnlp/stanza-en",
+        "revision": "4003b0a5a175588fd8f6cb17fde741350f5fd725"
+      },
+      "tokens": [
+        {
+          "end_char": 4,
+          "start_char": 0,
+          "text": "John",
+          "words": [
+            {
+              "deprel": "nsubj",
+              "feats": "Number=Sing",
+              "head": 2,
+              "id": 1,
+              "lemma": "John",
+              "text": "John",
+              "upos": "PROPN",
+              "xpos": "NNP"
+            }
+          ]
+        },
+        {
+          "end_char": 9,
+          "start_char": 5,
+          "text": "said",
+          "words": [
+            {
+              "deprel": "root",
+              "feats": "Mood=Ind|Number=Sing|Person=3|Tense=Past|VerbForm=Fin",
+              "head": 0,
+              "id": 2,
+              "lemma": "say",
+              "text": "said",
+              "upos": "VERB",
+              "xpos": "VBD"
+            }
+          ]
+        },
+        {
+          "end_char": 10,
+          "start_char": 9,
+          "text": ",",
+          "words": [
+            {
+              "deprel": "punct",
+              "feats": null,
+              "head": 8,
+              "id": 3,
+              "lemma": ",",
+              "text": ",",
+              "upos": "PUNCT",
+              "xpos": ","
+            }
+          ]
+        },
+        {
+          "end_char": 12,
+          "start_char": 11,
+          "text": "\"",
+          "words": [
+            {
+              "deprel": "punct",
+              "feats": null,
+              "head": 8,
+              "id": 4,
+              "lemma": "\"",
+              "text": "\"",
+              "upos": "PUNCT",
+              "xpos": "``"
+            }
+          ]
+        },
+        {
+          "end_char": 15,
+          "start_char": 12,
+          "text": "The",
+          "words": [
+            {
+              "deprel": "det",
+              "feats": "Definite=Def|PronType=Art",
+              "head": 6,
+              "id": 5,
+              "lemma": "the",
+              "text": "The",
+              "upos": "DET",
+              "xpos": "DT"
+            }
+          ]
+        },
+        {
+          "end_char": 21,
+          "start_char": 16,
+          "text": "river",
+          "words": [
+            {
+              "deprel": "nsubj:pass",
+              "feats": "Number=Sing",
+              "head": 8,
+              "id": 6,
+              "lemma": "river",
+              "text": "river",
+              "upos": "NOUN",
+              "xpos": "NN"
+            }
+          ]
+        },
+        {
+          "end_char": 24,
+          "start_char": 22,
+          "text": "is",
+          "words": [
+            {
+              "deprel": "aux:pass",
+              "feats": "Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin",
+              "head": 8,
+              "id": 7,
+              "lemma": "be",
+              "text": "is",
+              "upos": "AUX",
+              "xpos": "VBZ"
+            }
+          ]
+        },
+        {
+          "end_char": 33,
+          "start_char": 25,
+          "text": "polluted",
+          "words": [
+            {
+              "deprel": "ccomp",
+              "feats": "Tense=Past|VerbForm=Part|Voice=Pass",
+              "head": 2,
+              "id": 8,
+              "lemma": "pollute",
+              "text": "polluted",
+              "upos": "VERB",
+              "xpos": "VBN"
+            }
+          ]
+        },
+        {
+          "end_char": 34,
+          "start_char": 33,
+          "text": ".",
+          "words": [
+            {
+              "deprel": "punct",
+              "feats": null,
+              "head": 2,
+              "id": 9,
+              "lemma": ".",
+              "text": ".",
+              "upos": "PUNCT",
+              "xpos": "."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "stanza_version": "1.15.0"
+}
