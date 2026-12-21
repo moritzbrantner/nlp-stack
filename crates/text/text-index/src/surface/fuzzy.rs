@@ -134,9 +134,18 @@ pub(super) fn search(
     let vocabulary = build_vocabulary(&chunks, options)?;
     let variants = build_query_variants(&query_tokens, &vocabulary, options);
     let limit = query.candidate_limit.max(query.top_k).max(1);
+    let mut snapshot = crate::SearchSnapshot::new(chunks);
+    let mut search_variant = |variant: &IndexQuery| {
+        match index {
+            SurfaceIndex::Memory(index) => index.search_in(variant, Some(&mut snapshot)),
+            #[cfg(feature = "sqlite")]
+            SurfaceIndex::Sqlite(index) => index.search_in(variant, Some(&mut snapshot)),
+        }
+        .map_err(|error| error.to_string())
+    };
 
     if variants.len() == 1 {
-        let results = index.search(query)?;
+        let results = search_variant(query)?;
         return serialize_results(
             results
                 .into_iter()
@@ -156,7 +165,7 @@ pub(super) fn search(
         variant_query.candidate_limit = limit;
         let variant_weight = variant.weight(options);
 
-        for result in index.search(&variant_query)? {
+        for result in search_variant(&variant_query)? {
             let adjusted = result.score_breakdown.lexical_score * variant_weight;
             // The core deliberately admits required-phrase hits with zero BM25.
             // An unrelated vocabulary expansion must not make those hits vanish.
@@ -535,3 +544,7 @@ mod tests {
 #[cfg(test)]
 #[path = "fuzzy/vector_reads.rs"]
 mod vector_reads;
+
+#[cfg(test)]
+#[path = "fuzzy/query_work.rs"]
+mod query_work;

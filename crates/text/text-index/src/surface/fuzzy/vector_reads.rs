@@ -10,11 +10,12 @@ use std::time::Instant;
 use text_embeddings::testing::HashedFixtureEmbedder;
 
 #[derive(Default)]
-struct ObservedStore {
-    inner: MemoryIndexStore,
-    reads: Cell<usize>,
-    scalars: Cell<usize>,
+pub(super) struct ObservedStore {
+    pub(super) inner: MemoryIndexStore,
+    pub(super) reads: Cell<usize>,
+    pub(super) scalars: Cell<usize>,
     unavailable: bool,
+    pub(super) fallback: bool,
 }
 
 impl TextIndexStore for ObservedStore {
@@ -63,6 +64,9 @@ impl TextIndexStore for ObservedStore {
         query: &str,
         limit: usize,
     ) -> crate::Result<Option<Vec<(String, f32)>>> {
+        if self.fallback {
+            return Ok(None);
+        }
         self.inner.lexical_candidates(query, limit)
     }
 
@@ -82,7 +86,7 @@ fn embedder(dimensions: usize) -> HashedFixtureEmbedder {
     .expect("embedder")
 }
 
-fn documents(count: usize) -> Vec<IndexDocument> {
+pub(super) fn documents(count: usize) -> Vec<IndexDocument> {
     (0..count)
         .map(|i| {
             let mut document = IndexDocument::new(
@@ -98,7 +102,7 @@ fn documents(count: usize) -> Vec<IndexDocument> {
         .collect()
 }
 
-fn observed_index(
+pub(super) fn observed_index(
     count: usize,
     dimensions: usize,
 ) -> TextIndex<HashedFixtureEmbedder, ObservedStore> {
