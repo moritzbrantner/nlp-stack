@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use text_classification::{
-    analyze_sentiment, classify_text, zero_shot_classify, ModelSelection, SentimentRequest,
+    analyze_sentiment_with_context, classify_text_with_context, zero_shot_classify_with_context,
+    ModelSelection, SentimentRequest, TextClassificationExecutionContext,
     TextClassificationRequest, ZeroShotClassificationRequest,
 };
 use text_core::Result;
@@ -110,13 +111,23 @@ pub(crate) fn classification_section(
         }
         ClassificationDepth::Backend => {
             let model = ModelSelection::default();
-            let local_model = options.classification_local_model.clone();
-            let sentiment = match analyze_sentiment(SentimentRequest {
-                text: text.to_string(),
-                model: model.clone(),
-                imported_predictions: Vec::new(),
-                local_model: local_model.clone(),
-            }) {
+            let context = || {
+                #[allow(unused_mut)]
+                let mut context = TextClassificationExecutionContext::default();
+                #[cfg(any(feature = "candle", feature = "onnx", feature = "model-bundles"))]
+                {
+                    context.local_models = options.classification_local_models.clone();
+                }
+                context
+            };
+            let sentiment = match analyze_sentiment_with_context(
+                SentimentRequest {
+                    text: text.to_string(),
+                    model: model.clone(),
+                    imported_predictions: Vec::new(),
+                },
+                &mut context(),
+            ) {
                 Ok(response) => response,
                 Err(error) => {
                     diagnostics.push(TextAnalysisDiagnostic::warning(
@@ -126,15 +137,17 @@ pub(crate) fn classification_section(
                     return None;
                 }
             };
-            let classification = match classify_text(TextClassificationRequest {
-                text: text.to_string(),
-                labels: options.classification_labels.clone(),
-                top_k: options.classification_labels.len().max(1),
-                multi_label: false,
-                model: model.clone(),
-                imported_predictions: Vec::new(),
-                local_model: local_model.clone(),
-            }) {
+            let classification = match classify_text_with_context(
+                TextClassificationRequest {
+                    text: text.to_string(),
+                    labels: options.classification_labels.clone(),
+                    top_k: options.classification_labels.len().max(1),
+                    multi_label: false,
+                    model: model.clone(),
+                    imported_predictions: Vec::new(),
+                },
+                &mut context(),
+            ) {
                 Ok(response) => response,
                 Err(error) => {
                     diagnostics.push(TextAnalysisDiagnostic::warning(
@@ -144,14 +157,16 @@ pub(crate) fn classification_section(
                     return None;
                 }
             };
-            let zero_shot = match zero_shot_classify(ZeroShotClassificationRequest {
-                text: text.to_string(),
-                labels: options.zero_shot_labels.clone(),
-                hypothesis_template: "This text is about {}.".to_string(),
-                model,
-                imported_predictions: Vec::new(),
-                local_model,
-            }) {
+            let zero_shot = match zero_shot_classify_with_context(
+                ZeroShotClassificationRequest {
+                    text: text.to_string(),
+                    labels: options.zero_shot_labels.clone(),
+                    hypothesis_template: "This text is about {}.".to_string(),
+                    model,
+                    imported_predictions: Vec::new(),
+                },
+                &mut context(),
+            ) {
                 Ok(response) => response,
                 Err(error) => {
                     diagnostics.push(TextAnalysisDiagnostic::warning(

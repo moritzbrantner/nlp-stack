@@ -2,9 +2,10 @@
 
 use model_runtime::{HuggingFaceDownloader, ModelBundleStore, ModelPreset};
 use text_classification::{
-    analyze_sentiment, classify_text, zero_shot_classify, CandleSequenceClassifier,
-    SentimentRequest, TextClassificationLocalModelOptions, TextClassificationRequest,
-    TextClassificationRuntime, ZeroShotClassificationRequest,
+    analyze_sentiment_with_context, classify_text_with_context, zero_shot_classify_with_context,
+    CandleSequenceClassifier, ModelBundleResolveOptions, ModelSelection, SentimentRequest,
+    TextClassificationExecutionContext, TextClassificationRequest, TextClassificationRuntime,
+    ZeroShotClassificationRequest,
 };
 
 #[test]
@@ -53,13 +54,19 @@ fn workspace_model_root() -> std::path::PathBuf {
         .join(".model-runtime")
 }
 
-fn local_model(model_id: &str) -> TextClassificationLocalModelOptions {
-    TextClassificationLocalModelOptions {
+fn local_models() -> TextClassificationExecutionContext<'static> {
+    TextClassificationExecutionContext::with_local_models(ModelBundleResolveOptions {
+        bundle_root: workspace_model_root(),
+        auto_download: false,
+        download_progress: false,
+        ..ModelBundleResolveOptions::default()
+    })
+}
+
+fn model(model_id: &str) -> ModelSelection {
+    ModelSelection {
         model_id: Some(model_id.to_string()),
-        bundle_root: Some(workspace_model_root()),
-        auto_download: Some(false),
-        download_progress: Some(false),
-        ..TextClassificationLocalModelOptions::default()
+        ..ModelSelection::default()
     }
 }
 
@@ -79,15 +86,17 @@ fn require_local_bundle(model_id: &str) {
 #[ignore = "requires a local DistilBERT SST-2 Candle bundle"]
 fn distilbert_sst2_classification_smoke() {
     require_local_bundle("distilbert-sst2");
-    let response = classify_text(TextClassificationRequest {
-        text: "Rust text workflows are reliable and useful.".to_string(),
-        labels: vec!["positive".to_string(), "negative".to_string()],
-        top_k: 2,
-        multi_label: false,
-        model: Default::default(),
-        imported_predictions: Vec::new(),
-        local_model: Some(local_model("distilbert-sst2")),
-    })
+    let response = classify_text_with_context(
+        TextClassificationRequest {
+            text: "Rust text workflows are reliable and useful.".to_string(),
+            labels: vec!["positive".to_string(), "negative".to_string()],
+            top_k: 2,
+            multi_label: false,
+            model: model("distilbert-sst2"),
+            imported_predictions: Vec::new(),
+        },
+        &mut local_models(),
+    )
     .expect("local classification");
 
     assert_eq!(response.runtime, TextClassificationRuntime::Candle);
@@ -105,12 +114,14 @@ fn distilbert_sst2_classification_smoke() {
 #[ignore = "requires a local DistilBERT SST-2 Candle bundle"]
 fn distilbert_sst2_sentiment_smoke() {
     require_local_bundle("distilbert-sst2");
-    let response = analyze_sentiment(SentimentRequest {
-        text: "The transcript search results were accurate.".to_string(),
-        model: Default::default(),
-        imported_predictions: Vec::new(),
-        local_model: Some(local_model("distilbert-sst2")),
-    })
+    let response = analyze_sentiment_with_context(
+        SentimentRequest {
+            text: "The transcript search results were accurate.".to_string(),
+            model: model("distilbert-sst2"),
+            imported_predictions: Vec::new(),
+        },
+        &mut local_models(),
+    )
     .expect("local sentiment");
 
     assert_eq!(response.runtime, TextClassificationRuntime::Candle);
@@ -122,18 +133,20 @@ fn distilbert_sst2_sentiment_smoke() {
 #[ignore = "requires a local Xenova BART MNLI ONNX bundle"]
 fn bart_mnli_zero_shot_smoke() {
     require_local_bundle("xenova-bart-large-mnli-onnx");
-    let response = zero_shot_classify(ZeroShotClassificationRequest {
-        text: "A Rust package ranks transcript passages for semantic search.".to_string(),
-        labels: vec![
-            "software engineering".to_string(),
-            "sports recap".to_string(),
-            "music metadata".to_string(),
-        ],
-        hypothesis_template: "This text is about {}.".to_string(),
-        model: Default::default(),
-        imported_predictions: Vec::new(),
-        local_model: Some(local_model("xenova-bart-large-mnli-onnx")),
-    })
+    let response = zero_shot_classify_with_context(
+        ZeroShotClassificationRequest {
+            text: "A Rust package ranks transcript passages for semantic search.".to_string(),
+            labels: vec![
+                "software engineering".to_string(),
+                "sports recap".to_string(),
+                "music metadata".to_string(),
+            ],
+            hypothesis_template: "This text is about {}.".to_string(),
+            model: model("xenova-bart-large-mnli-onnx"),
+            imported_predictions: Vec::new(),
+        },
+        &mut local_models(),
+    )
     .expect("local zero-shot");
 
     assert_eq!(response.runtime, TextClassificationRuntime::Onnx);

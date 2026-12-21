@@ -7,8 +7,12 @@ pub mod surface;
 mod tokenizer;
 
 use std::collections::BTreeMap;
+#[cfg(any(feature = "candle", feature = "onnx"))]
 use std::path::PathBuf;
 
+/// Foundation bundle policy consumed by [`TextClassificationExecutionContext`].
+#[cfg(feature = "model-bundles")]
+pub use model_runtime::ModelBundleResolveOptions;
 #[cfg(feature = "onnx")]
 pub use models::OnnxZeroShotClassifier;
 #[cfg(feature = "candle")]
@@ -90,43 +94,61 @@ pub struct ModelSelection {
     pub fallback_policy: FallbackPolicy,
 }
 
-/// Local model options for default native text classification.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct TextClassificationLocalModelOptions {
-    /// Optional preset id; defaults to `distilbert-sst2` or `xenova-bart-large-mnli-onnx`.
-    #[serde(default)]
-    pub model_id: Option<String>,
-    /// Bundle root; defaults to `.model-runtime`.
-    #[serde(default)]
-    pub bundle_root: Option<PathBuf>,
-    /// Whether missing bundles may be downloaded.
-    #[serde(default)]
-    pub auto_download: Option<bool>,
-    /// Whether downloads should report progress.
-    #[serde(default)]
-    pub download_progress: Option<bool>,
-    /// Optional Hugging Face cache directory.
-    #[serde(default)]
-    pub cache_dir: Option<PathBuf>,
-    /// Optional Hugging Face token.
-    #[serde(default)]
-    pub hf_token: Option<String>,
-    /// Maximum download retries.
-    #[serde(default)]
-    pub max_retries: Option<usize>,
-    /// Whether to overwrite materialized bundle files.
-    #[serde(default)]
-    pub overwrite: Option<bool>,
-}
-
-/// Caller-supplied native or external runtime backends for classification.
+/// Execution configuration for classification: caller-supplied backends and the local
+/// model bundle policy. Requests stay backend-neutral; where a model comes from (bundle
+/// root, downloads, cache, credentials, retries) is configured here, not in the request.
+///
+/// Build it with `..Default::default()` so the feature-gated `local_models` field does
+/// not break struct literals when another crate enables `model-bundles`.
 #[derive(Default)]
 pub struct TextClassificationExecutionContext<'a> {
     /// Optional text classifier.
     pub classifier: Option<&'a mut dyn SequenceClassifier>,
     /// Optional zero-shot/pair classifier.
     pub pair_classifier: Option<&'a mut dyn PairSequenceClassifier>,
+    /// When set, runs the local model selected by [`ModelSelection::model_id`] (default
+    /// `distilbert-sst2`, or `xenova-bart-large-mnli-onnx` for zero-shot) resolved with
+    /// this foundation bundle policy if no backend or imported predictions are supplied.
+    #[cfg(feature = "model-bundles")]
+    pub local_models: Option<model_runtime::ModelBundleResolveOptions>,
+}
+
+impl<'a> TextClassificationExecutionContext<'a> {
+    /// Context that classifies with `classifier`.
+    pub fn with_classifier(classifier: &'a mut dyn SequenceClassifier) -> Self {
+        Self {
+            classifier: Some(classifier),
+            ..Self::default()
+        }
+    }
+
+    /// Context that runs zero-shot classification with `pair_classifier`.
+    pub fn with_pair_classifier(pair_classifier: &'a mut dyn PairSequenceClassifier) -> Self {
+        Self {
+            pair_classifier: Some(pair_classifier),
+            ..Self::default()
+        }
+    }
+
+    /// Context that runs local models resolved with `options`.
+    #[cfg(feature = "model-bundles")]
+    pub fn with_local_models(options: model_runtime::ModelBundleResolveOptions) -> Self {
+        Self {
+            local_models: Some(options),
+            ..Self::default()
+        }
+    }
+
+    fn runs_local_models(&self) -> bool {
+        #[cfg(feature = "model-bundles")]
+        {
+            self.local_models.is_some()
+        }
+        #[cfg(not(feature = "model-bundles"))]
+        {
+            false
+        }
+    }
 }
 
 /// Model metadata for UI and CLI discovery.
@@ -207,9 +229,6 @@ pub struct TextClassificationRequest {
     /// Caller-supplied model predictions.
     #[serde(default)]
     pub imported_predictions: Vec<ImportedPrediction>,
-    /// Local model configuration for default native execution.
-    #[serde(default)]
-    pub local_model: Option<TextClassificationLocalModelOptions>,
 }
 
 /// Response for single-text classification.
@@ -242,9 +261,6 @@ pub struct SentimentRequest {
     /// Caller-supplied model predictions.
     #[serde(default)]
     pub imported_predictions: Vec<ImportedPrediction>,
-    /// Local model configuration for default native execution.
-    #[serde(default)]
-    pub local_model: Option<TextClassificationLocalModelOptions>,
 }
 
 /// Response for sentiment analysis.
@@ -290,9 +306,6 @@ pub struct ZeroShotClassificationRequest {
     /// Caller-supplied model predictions.
     #[serde(default)]
     pub imported_predictions: Vec<ImportedPrediction>,
-    /// Local model configuration for default native execution.
-    #[serde(default)]
-    pub local_model: Option<TextClassificationLocalModelOptions>,
 }
 
 /// Response for zero-shot classification.
@@ -379,6 +392,9 @@ pub fn classify_text_with_context(
             predictions: class_predictions_from_raw(raw, request.top_k),
         });
     }
+    if context.runs_local_models() {
+        return run_local_classification(&request, context);
+    }
     missing_model(
         "classification requires a classifier backend, a local model or imported predictions",
     )
@@ -426,6 +442,9 @@ pub fn analyze_sentiment_with_context(
             compound: positive_score - negative_score,
             predictions,
         });
+    }
+    if context.runs_local_models() {
+        return run_local_sentiment(&request, context);
     }
     missing_model("sentiment requires a classifier backend, a local model or imported predictions")
 }
@@ -479,10 +498,14 @@ pub fn zero_shot_classify_with_context(
             hypotheses,
         });
     }
+    if context.runs_local_models() {
+        return run_local_zero_shot(&request, hypotheses, context);
+    }
     missing_model("zero-shot classification requires a classifier backend, a local model or imported predictions")
 }
 
-/// Runs classification from imported predictions or a local model.
+/// Runs classification from imported predictions. Local models and backends run through
+/// [`classify_text_with_context`].
 pub fn classify_text(request: TextClassificationRequest) -> Result<TextClassificationResponse> {
     ensure_non_empty(&request.text, "text")?;
     let model_id = request
@@ -502,14 +525,12 @@ pub fn classify_text(request: TextClassificationRequest) -> Result<TextClassific
         });
     }
 
-    if should_run_local_model(&request.local_model) {
-        return run_local_classification(&request);
-    }
     let _ = model_id;
     missing_model("text classification requires a local model or imported predictions")
 }
 
-/// Runs sentiment from imported predictions or a local model.
+/// Runs sentiment from imported predictions. Local models and backends run through
+/// [`analyze_sentiment_with_context`].
 pub fn analyze_sentiment(request: SentimentRequest) -> Result<SentimentResponse> {
     ensure_non_empty(&request.text, "text")?;
     let model_id = request
@@ -540,14 +561,12 @@ pub fn analyze_sentiment(request: SentimentRequest) -> Result<SentimentResponse>
         });
     }
 
-    if should_run_local_model(&request.local_model) {
-        return run_local_sentiment(&request);
-    }
     let _ = model_id;
     missing_model("sentiment requires a local model or imported predictions")
 }
 
-/// Runs zero-shot classification from imported predictions or a local model.
+/// Runs zero-shot classification from imported predictions. Local models and backends
+/// run through [`zero_shot_classify_with_context`].
 pub fn zero_shot_classify(
     request: ZeroShotClassificationRequest,
 ) -> Result<ZeroShotClassificationResponse> {
@@ -580,10 +599,7 @@ pub fn zero_shot_classify(
         });
     }
 
-    if should_run_local_model(&request.local_model) {
-        return run_local_zero_shot(&request, hypotheses);
-    }
-    let _ = model_id;
+    let _ = (model_id, hypotheses);
     missing_model("zero-shot classification requires a local model or imported predictions")
 }
 
@@ -617,7 +633,7 @@ fn metadata(
             TextClassificationRuntime::Onnx => Some("local-models".to_string()),
             _ => None,
         },
-        required_setup: Some("First run may download the model bundle into .model-runtime when local model options allow autoDownload.".to_string()),
+        required_setup: Some("First run may download the model bundle into .model-runtime when the execution context's bundle policy allows auto_download.".to_string()),
         smoke_operation: Some(match task {
             TextClassificationTask::TextClassification => "classification.classify".to_string(),
             TextClassificationTask::Sentiment => "classification.sentiment".to_string(),
@@ -627,22 +643,15 @@ fn metadata(
     }
 }
 
-fn should_run_local_model(options: &Option<TextClassificationLocalModelOptions>) -> bool {
-    options.is_some()
-}
-
 fn run_local_classification(
     request: &TextClassificationRequest,
+    context: &TextClassificationExecutionContext<'_>,
 ) -> Result<TextClassificationResponse> {
     #[cfg(feature = "candle")]
     {
-        let model_id = local_model_id(
-            request.local_model.as_ref(),
-            request.model.model_id.as_deref(),
-            "distilbert-sst2",
-        );
+        let model_id = local_model_id(request.model.model_id.as_deref(), "distilbert-sst2");
         let mut classifier = local_sequence_classifier(
-            request.local_model.as_ref(),
+            &local_bundle_options(context),
             &model_id,
             model_runtime::ModelPreset::DistilbertSst2,
         )?;
@@ -661,21 +670,20 @@ fn run_local_classification(
     }
     #[cfg(not(feature = "candle"))]
     {
-        let _ = request;
+        let _ = (request, context);
         unsupported_runtime("local text classification requires the `local-models` feature")
     }
 }
 
-fn run_local_sentiment(request: &SentimentRequest) -> Result<SentimentResponse> {
+fn run_local_sentiment(
+    request: &SentimentRequest,
+    context: &TextClassificationExecutionContext<'_>,
+) -> Result<SentimentResponse> {
     #[cfg(feature = "candle")]
     {
-        let model_id = local_model_id(
-            request.local_model.as_ref(),
-            request.model.model_id.as_deref(),
-            "distilbert-sst2",
-        );
+        let model_id = local_model_id(request.model.model_id.as_deref(), "distilbert-sst2");
         let mut classifier = local_sequence_classifier(
-            request.local_model.as_ref(),
+            &local_bundle_options(context),
             &model_id,
             model_runtime::ModelPreset::DistilbertSst2,
         )?;
@@ -706,7 +714,7 @@ fn run_local_sentiment(request: &SentimentRequest) -> Result<SentimentResponse> 
     }
     #[cfg(not(feature = "candle"))]
     {
-        let _ = request;
+        let _ = (request, context);
         unsupported_runtime("local sentiment requires the `local-models` feature")
     }
 }
@@ -714,15 +722,15 @@ fn run_local_sentiment(request: &SentimentRequest) -> Result<SentimentResponse> 
 fn run_local_zero_shot(
     request: &ZeroShotClassificationRequest,
     hypotheses: Vec<String>,
+    context: &TextClassificationExecutionContext<'_>,
 ) -> Result<ZeroShotClassificationResponse> {
     #[cfg(feature = "onnx")]
     {
         let model_id = local_model_id(
-            request.local_model.as_ref(),
             request.model.model_id.as_deref(),
             "xenova-bart-large-mnli-onnx",
         );
-        let classifier = local_zero_shot_classifier(request.local_model.as_ref(), &model_id)?;
+        let classifier = local_zero_shot_classifier(&local_bundle_options(context), &model_id)?;
         let raw = classifier
             .lock()
             .map_err(|_| DetectError::Source("zero-shot classifier lock poisoned".to_string()))?
@@ -751,40 +759,30 @@ fn run_local_zero_shot(
     }
     #[cfg(not(feature = "onnx"))]
     {
-        let _ = (request, hypotheses);
+        let _ = (request, hypotheses, context);
         unsupported_runtime("local zero-shot classification requires the `local-models` feature")
     }
 }
 
-#[allow(dead_code)]
-fn local_model_id(
-    options: Option<&TextClassificationLocalModelOptions>,
-    selected_model_id: Option<&str>,
-    default_model_id: &str,
-) -> String {
-    options
-        .and_then(|options| options.model_id.clone())
-        .or_else(|| selected_model_id.map(ToString::to_string))
-        .unwrap_or_else(|| default_model_id.to_string())
+#[cfg(any(feature = "candle", feature = "onnx"))]
+fn local_model_id(selected_model_id: Option<&str>, default_model_id: &str) -> String {
+    selected_model_id.unwrap_or(default_model_id).to_string()
 }
 
 /// Loaded sequence classifiers keyed by bundle root and model id (default device); clones
 /// share the weights, so each model is read from disk once per process.
 #[cfg(feature = "candle")]
 fn local_sequence_classifier(
-    options: Option<&TextClassificationLocalModelOptions>,
+    options: &model_runtime::ModelBundleResolveOptions,
     model_id: &str,
     default_preset: model_runtime::ModelPreset,
 ) -> Result<CandleSequenceClassifier> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
 
-    type Cache = Mutex<HashMap<(Option<PathBuf>, String), CandleSequenceClassifier>>;
+    type Cache = Mutex<HashMap<(PathBuf, String), CandleSequenceClassifier>>;
     static CLASSIFIERS: OnceLock<Cache> = OnceLock::new();
-    let key = (
-        options.and_then(|options| options.bundle_root.clone()),
-        model_id.to_string(),
-    );
+    let key = (options.bundle_root.clone(), model_id.to_string());
     let cache = CLASSIFIERS.get_or_init(Default::default);
     if let Some(classifier) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
         return Ok(classifier);
@@ -805,18 +803,15 @@ fn local_sequence_classifier(
 /// take the lock.
 #[cfg(feature = "onnx")]
 fn local_zero_shot_classifier(
-    options: Option<&TextClassificationLocalModelOptions>,
+    options: &model_runtime::ModelBundleResolveOptions,
     model_id: &str,
 ) -> Result<std::sync::Arc<std::sync::Mutex<OnnxZeroShotClassifier>>> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
 
-    type Cache = Mutex<HashMap<(Option<PathBuf>, String), Arc<Mutex<OnnxZeroShotClassifier>>>>;
+    type Cache = Mutex<HashMap<(PathBuf, String), Arc<Mutex<OnnxZeroShotClassifier>>>>;
     static CLASSIFIERS: OnceLock<Cache> = OnceLock::new();
-    let key = (
-        options.and_then(|options| options.bundle_root.clone()),
-        model_id.to_string(),
-    );
+    let key = (options.bundle_root.clone(), model_id.to_string());
     let cache = CLASSIFIERS.get_or_init(Default::default);
     if let Some(classifier) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
         return Ok(classifier);
@@ -836,35 +831,23 @@ fn local_zero_shot_classifier(
 
 #[cfg(any(feature = "candle", feature = "onnx"))]
 fn resolve_local_bundle(
-    options: Option<&TextClassificationLocalModelOptions>,
+    options: &model_runtime::ModelBundleResolveOptions,
     model_id: &str,
     default_preset: model_runtime::ModelPreset,
 ) -> Result<model_runtime::ModelBundle> {
-    use model_runtime::{resolve_or_download_bundle, ModelBundleResolveOptions, ModelPreset};
+    use model_runtime::{resolve_or_download_bundle, ModelPreset};
 
     let preset = model_id.parse::<ModelPreset>().unwrap_or(default_preset);
-    let mut resolve_options = ModelBundleResolveOptions::default();
-    if let Some(local) = options {
-        if let Some(bundle_root) = &local.bundle_root {
-            resolve_options.bundle_root = bundle_root.clone();
-        }
-        if let Some(auto_download) = local.auto_download {
-            resolve_options.auto_download = auto_download;
-        }
-        if let Some(download_progress) = local.download_progress {
-            resolve_options.download_progress = download_progress;
-        }
-        resolve_options.cache_dir = local.cache_dir.clone();
-        resolve_options.hf_token = local.hf_token.clone();
-        if let Some(max_retries) = local.max_retries {
-            resolve_options.max_retries = max_retries;
-        }
-        if let Some(overwrite) = local.overwrite {
-            resolve_options.overwrite = overwrite;
-        }
-    }
-    resolve_or_download_bundle(&preset.spec(), &resolve_options)
+    resolve_or_download_bundle(&preset.spec(), options)
         .map_err(|error| DetectError::Source(error.to_string()))
+}
+
+/// The bundle policy for a local run; `runs_local_models` guarantees it is set.
+#[cfg(any(feature = "candle", feature = "onnx"))]
+fn local_bundle_options(
+    context: &TextClassificationExecutionContext<'_>,
+) -> model_runtime::ModelBundleResolveOptions {
+    context.local_models.clone().unwrap_or_default()
 }
 
 fn default_top_k() -> usize {
@@ -1043,7 +1026,6 @@ mod tests {
             multi_label: false,
             model: ModelSelection::default(),
             imported_predictions: Vec::new(),
-            local_model: None,
         })
         .expect_err("no model");
         assert!(error.to_string().contains("missing_model"), "{error}");
@@ -1051,7 +1033,6 @@ mod tests {
             text: "great work".to_string(),
             model: ModelSelection::default(),
             imported_predictions: Vec::new(),
-            local_model: None,
         })
         .expect_err("no model");
         assert!(error.to_string().contains("missing_model"), "{error}");
@@ -1074,7 +1055,6 @@ mod tests {
                 score: 0.9,
                 attributes: BTreeMap::new(),
             }],
-            local_model: None,
         })
         .expect("zero shot");
         assert_eq!(response.hypotheses[0], "This is about code.");
@@ -1083,10 +1063,7 @@ mod tests {
     #[test]
     fn context_classification_uses_supplied_backend() {
         let mut classifier = FakeClassifier;
-        let mut context = TextClassificationExecutionContext {
-            classifier: Some(&mut classifier),
-            pair_classifier: None,
-        };
+        let mut context = TextClassificationExecutionContext::with_classifier(&mut classifier);
         let response = classify_text_with_context(
             TextClassificationRequest {
                 text: "hello".to_string(),
@@ -1095,7 +1072,6 @@ mod tests {
                 multi_label: false,
                 model: ModelSelection::default(),
                 imported_predictions: Vec::new(),
-                local_model: None,
             },
             &mut context,
         )
@@ -1110,10 +1086,8 @@ mod tests {
     #[test]
     fn zero_shot_context_uses_pair_classifier() {
         let mut pair_classifier = FakePairClassifier;
-        let mut context = TextClassificationExecutionContext {
-            classifier: None,
-            pair_classifier: Some(&mut pair_classifier),
-        };
+        let mut context =
+            TextClassificationExecutionContext::with_pair_classifier(&mut pair_classifier);
         let response = zero_shot_classify_with_context(
             ZeroShotClassificationRequest {
                 text: "rust text".to_string(),
@@ -1121,7 +1095,6 @@ mod tests {
                 hypothesis_template: "This text is about {}.".to_string(),
                 model: ModelSelection::default(),
                 imported_predictions: Vec::new(),
-                local_model: None,
             },
             &mut context,
         )
@@ -1135,23 +1108,50 @@ mod tests {
     }
 
     #[test]
-    fn local_model_options_are_request_surface() {
+    fn requests_carry_no_model_execution_policy() {
         let value = serde_json::to_value(TextClassificationRequest {
             text: "rust is reliable".to_string(),
             labels: vec!["positive".to_string(), "negative".to_string()],
             top_k: 2,
             multi_label: false,
-            model: ModelSelection::default(),
-            imported_predictions: Vec::new(),
-            local_model: Some(TextClassificationLocalModelOptions {
+            model: ModelSelection {
                 model_id: Some("distilbert-sst2".to_string()),
-                auto_download: Some(false),
-                ..TextClassificationLocalModelOptions::default()
-            }),
+                ..ModelSelection::default()
+            },
+            imported_predictions: Vec::new(),
         })
         .unwrap();
-        assert_eq!(value["localModel"]["modelId"], "distilbert-sst2");
-        assert_eq!(value["localModel"]["autoDownload"], false);
+        assert_eq!(value["model"]["modelId"], "distilbert-sst2");
+        let keys = value.as_object().unwrap().keys().collect::<Vec<_>>();
+        for policy in [
+            "localModel",
+            "autoDownload",
+            "hfToken",
+            "cacheDir",
+            "maxRetries",
+        ] {
+            assert!(
+                !keys.iter().any(|key| *key == policy),
+                "{policy} in {keys:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_context_does_not_run_local_models() {
+        let error = classify_text_with_context(
+            TextClassificationRequest {
+                text: "rust is reliable".to_string(),
+                labels: Vec::new(),
+                top_k: 2,
+                multi_label: false,
+                model: ModelSelection::default(),
+                imported_predictions: Vec::new(),
+            },
+            &mut TextClassificationExecutionContext::default(),
+        )
+        .expect_err("no model");
+        assert!(error.to_string().contains("missing_model"), "{error}");
     }
 
     #[test]
@@ -1171,22 +1171,26 @@ mod tests {
     #[test]
     fn zero_shot_local_model_respects_auto_download_false() {
         let temp = tempfile::tempdir().unwrap();
-        let error = zero_shot_classify(ZeroShotClassificationRequest {
-            text: "Rust package workflows".to_string(),
-            labels: vec!["software".to_string(), "music".to_string()],
-            hypothesis_template: "This text is about {}.".to_string(),
-            model: ModelSelection {
-                fallback_policy: FallbackPolicy::Error,
-                ..ModelSelection::default()
+        let error = zero_shot_classify_with_context(
+            ZeroShotClassificationRequest {
+                text: "Rust package workflows".to_string(),
+                labels: vec!["software".to_string(), "music".to_string()],
+                hypothesis_template: "This text is about {}.".to_string(),
+                model: ModelSelection {
+                    model_id: Some("xenova-bart-large-mnli-onnx".to_string()),
+                    fallback_policy: FallbackPolicy::Error,
+                    ..ModelSelection::default()
+                },
+                imported_predictions: Vec::new(),
             },
-            imported_predictions: Vec::new(),
-            local_model: Some(TextClassificationLocalModelOptions {
-                model_id: Some("xenova-bart-large-mnli-onnx".to_string()),
-                bundle_root: Some(temp.path().join("bundles")),
-                auto_download: Some(false),
-                ..TextClassificationLocalModelOptions::default()
-            }),
-        })
+            &mut TextClassificationExecutionContext::with_local_models(
+                model_runtime::ModelBundleResolveOptions {
+                    bundle_root: temp.path().join("bundles"),
+                    auto_download: false,
+                    ..Default::default()
+                },
+            ),
+        )
         .unwrap_err()
         .to_string();
 
