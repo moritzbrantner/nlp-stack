@@ -97,10 +97,10 @@ jobs:
         with:
           bun-version: latest
       - name: Install wasm-pack
-        uses: moritzbrantner/reusable-workflows/.github/actions/install-verified-wasm-cli@e60855ad67f3dad72c283c355d544d6d296241d7
+        uses: moritzbrantner/reusable-workflows/.github/actions/install-verified-wasm-cli@1d5d113f9c1cbfc2922c2c81b23b26e3a38b7e2e
         with:
           tool: wasm-pack
-          version: "0.14.0"
+          version: "0.15.2"
       - name: Install Bun workspace
         run: bun install --frozen-lockfile
       - name: Ownership and release validators
