@@ -561,6 +561,8 @@ pub struct TfIdfCorpus {
 pub struct Bm25Corpus {
     options: Bm25Options,
     documents: Vec<IndexedDocument>,
+    // Retain insertion order in documents without a full duplicate scan per insert.
+    document_ids: BTreeSet<String>,
     document_frequency: BTreeMap<String, usize>,
     total_terms: usize,
 }
@@ -577,6 +579,7 @@ impl Bm25Corpus {
         Self {
             options,
             documents: Vec::new(),
+            document_ids: BTreeSet::new(),
             document_frequency: BTreeMap::new(),
             total_terms: 0,
         }
@@ -668,7 +671,7 @@ impl Bm25Corpus {
         if id.trim().is_empty() {
             return Err(invalid_argument("document id must not be empty"));
         }
-        if self.documents.iter().any(|document| document.id == id) {
+        if self.document_ids.contains(&id) {
             return Err(invalid_argument(format!(
                 "document id `{id}` already exists"
             )));
@@ -685,6 +688,7 @@ impl Bm25Corpus {
         }
 
         let term_counts = bm25_term_counts(text, &self.options);
+        self.document_ids.insert(id.clone());
         let indexed = IndexedDocument {
             id,
             total_terms: term_counts.values().sum(),
@@ -1610,6 +1614,25 @@ mod tests {
         assert!(results[0].score > 0.0);
         assert!(corpus.search("!!!", 5).unwrap().is_empty());
         assert!(corpus.search("rust", 0).is_err());
+    }
+
+    #[test]
+    fn bm25_id_index_preserves_insertion_order_and_rejects_nonadjacent_duplicates() {
+        let mut corpus = Bm25Corpus::default();
+        for (index, id) in ["z", "a", "m"].into_iter().enumerate() {
+            assert_eq!(corpus.add_document(id, "shared").unwrap(), index);
+        }
+        let original = corpus.clone();
+        assert!(corpus.add_document("z", "unrelated").is_err());
+        assert_eq!(corpus, original);
+        assert_eq!(
+            corpus
+                .documents()
+                .iter()
+                .map(|d| d.id.as_str())
+                .collect::<Vec<_>>(),
+            ["z", "a", "m"]
+        );
     }
 
     #[test]
