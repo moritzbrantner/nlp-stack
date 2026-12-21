@@ -30,7 +30,8 @@ FOUNDATION_DEPENDENCIES = {
     "moenarch-media-core": "^0.2",
     "moenarch-model-runtime": "^0.2",
     "moenarch-runtime-core": "^0.2",
-    "moenarch-runtime-onnx": "^0.1",
+    # 0.1.2 is the first release on ort 2.0.0-rc.15 (typed runtime errors, #176).
+    "moenarch-runtime-onnx": "^0.1.2",
     # 0.2.1 is the first release with `vector_analysis_index::hnsw` (#207).
     "moenarch-vector-analysis-core": "^0.2.1",
     "moenarch-vector-analysis-index": "^0.2.1",

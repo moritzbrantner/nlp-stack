@@ -44,7 +44,10 @@ math-sparse-data = { package = "moenarch-math-sparse-data", version = "0.2.1" }
 media-core = { package = "moenarch-media-core", version = "0.2" }
 model-runtime = { package = "moenarch-model-runtime", version = "0.2" }
 runtime-core = { package = "moenarch-runtime-core", version = "0.2" }
-runtime-onnx = { package = "moenarch-runtime-onnx", version = "0.1" }
+# 0.1.2 is the first release on ort 2.0.0-rc.15: earlier ones deadlock instead of returning
+# typed RuntimeUnavailable / RuntimeTooOld errors when ONNX Runtime is missing or too old
+# (#176, vox#159).
+runtime-onnx = { package = "moenarch-runtime-onnx", version = "0.1.2" }
 vector-analysis-core = { package = "moenarch-vector-analysis-core", version = "0.2.1" }
 vector-analysis-index = { package = "moenarch-vector-analysis-index", version = "0.2.1" }
 
@@ -61,12 +64,6 @@ nlp-package-registry = { package = "moenarch-nlp-package-registry", version = "0
 text-question-answering = { package = "moenarch-text-question-answering", version = "0.1", path = "crates/text/text-question-answering" }
 text-retrieval = { package = "moenarch-text-retrieval", version = "0.1", path = "crates/text/text-retrieval" }
 text-transcripts = { package = "moenarch-text-transcripts", version = "0.1", path = "crates/text/text-transcripts" }
-
-# Published 0.1.1 builds on ort 2.0.0-rc.12, which deadlocks instead of returning an
-# error when ONNX Runtime is missing or older than 1.24 (#176, vox#159). The foundation
-# source (ort rc.15) returns typed RuntimeUnavailable / RuntimeTooOld errors.
-[patch.crates-io]
-moenarch-runtime-onnx = { git = "https://github.com/moritzbrantner/moenarch-foundation", rev = "cf8d6f1052ad1d5c567e797a56d3bb8910828920" }
 
 # The optional `hnsw` test builds graphs of thousands of vectors; unoptimized
 # hnsw_rs makes that suite take minutes. Optimizing only these dependencies keeps

@@ -2084,8 +2084,9 @@ dependencies = [
 
 [[package]]
 name = "moenarch-runtime-onnx"
-version = "0.1.1"
-source = "git+https://github.com/moritzbrantner/moenarch-foundation?rev=cf8d6f1052ad1d5c567e797a56d3bb8910828920#cf8d6f1052ad1d5c567e797a56d3bb8910828920"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9107b8ea67aa8fe71fde49e2f8b449f9493b1e0eeab324c0e9de60b746c32e6"
 dependencies = [
  "ndarray",
  "ort",
