@@ -50,7 +50,20 @@ impl TokenizerBundle {
         if let Some(tokenizer) = self.loaded.get() {
             return Ok(tokenizer);
         }
-        let tokenizer = load_tokenizer(&self.tokenizer_path)?;
+        let mut tokenizer = load_tokenizer(&self.tokenizer_path)?;
+        if let Some(max_length) = self.max_length {
+            // Truncating inside the tokenizer keeps the closing special token and, for a
+            // pair, shortens the longer side: a long premise must not push out the
+            // hypothesis.
+            tokenizer
+                .with_truncation(Some(tokenizers::TruncationParams {
+                    max_length,
+                    ..Default::default()
+                }))
+                .map_err(|err| {
+                    DetectError::Source(format!("failed to configure truncation: {err}"))
+                })?;
+        }
         Ok(self.loaded.get_or_init(|| tokenizer))
     }
 
@@ -83,7 +96,7 @@ impl TokenizerBundle {
             .tokenizer()?
             .encode(text, true)
             .map_err(|err| DetectError::Source(format!("failed to tokenize text: {err}")))?;
-        let (input_ids, attention_mask, token_type_ids) = self.ids(&encoding);
+        let (input_ids, attention_mask, token_type_ids) = encoding_ids(&encoding);
         Ok(TokenizedText {
             input_ids,
             attention_mask,
@@ -97,30 +110,27 @@ impl TokenizerBundle {
             .tokenizer()?
             .encode((first, second), true)
             .map_err(|err| DetectError::Source(format!("failed to tokenize text pair: {err}")))?;
-        let (input_ids, attention_mask, token_type_ids) = self.ids(&encoding);
+        let (input_ids, attention_mask, token_type_ids) = encoding_ids(&encoding);
         Ok(PairTokens {
             input_ids,
             attention_mask,
             token_type_ids,
         })
     }
+}
 
-    #[cfg(any(feature = "candle", feature = "onnx"))]
-    fn ids(&self, encoding: &tokenizers::Encoding) -> (Vec<i64>, Vec<i64>, Option<Vec<i64>>) {
-        let limit = self.max_length.unwrap_or(usize::MAX);
-        let widen = |values: &[u32]| {
-            values
-                .iter()
-                .take(limit)
-                .map(|value| i64::from(*value))
-                .collect::<Vec<_>>()
-        };
-        (
-            widen(encoding.get_ids()),
-            widen(encoding.get_attention_mask()),
-            Some(widen(encoding.get_type_ids())),
-        )
-    }
+fn encoding_ids(encoding: &tokenizers::Encoding) -> (Vec<i64>, Vec<i64>, Option<Vec<i64>>) {
+    let widen = |values: &[u32]| {
+        values
+            .iter()
+            .map(|value| i64::from(*value))
+            .collect::<Vec<_>>()
+    };
+    (
+        widen(encoding.get_ids()),
+        widen(encoding.get_attention_mask()),
+        Some(widen(encoding.get_type_ids())),
+    )
 }
 
 fn load_tokenizer(path: &Path) -> Result<tokenizers::Tokenizer> {
@@ -183,4 +193,54 @@ fn bert_normalizer_for_vocab(path: &Path) -> tokenizers::normalizers::bert::Bert
         .and_then(|value| value.get("strip_accents"))
         .and_then(serde_json::Value::as_bool);
     tokenizers::normalizers::bert::BertNormalizer::new(true, true, strip_accents, do_lower_case)
+}
+
+#[cfg(all(test, feature = "onnx"))]
+mod tests {
+    use super::*;
+
+    /// Word-level tokenizer with BERT-style `[CLS] A [SEP] B [SEP]` pairs.
+    const PAIR_TOKENIZER: &str = r#"{
+      "version": "1.0",
+      "truncation": null,
+      "padding": null,
+      "added_tokens": [],
+      "normalizer": null,
+      "pre_tokenizer": {"type": "Whitespace"},
+      "post_processor": {"type": "BertProcessing", "sep": ["[SEP]", 2], "cls": ["[CLS]", 1]},
+      "decoder": null,
+      "model": {"type": "WordLevel", "vocab": {"[UNK]": 0, "[CLS]": 1, "[SEP]": 2, "p": 3, "x": 4, "y": 5}, "unk_token": "[UNK]"}
+    }"#;
+
+    fn bundle(directory: &tempfile::TempDir, max_length: usize) -> TokenizerBundle {
+        let tokenizer_path = directory.path().join("tokenizer.json");
+        fs::write(&tokenizer_path, PAIR_TOKENIZER).unwrap();
+        TokenizerBundle {
+            tokenizer_path,
+            max_length: Some(max_length),
+            loaded: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_long_premise_does_not_push_out_the_hypothesis() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundle = bundle(&directory, 8);
+
+        let tokens = bundle.tokenize_pair(&"p ".repeat(50), "x y").unwrap();
+        assert_eq!(tokens.input_ids, [1, 3, 3, 3, 2, 4, 5, 2]);
+        assert_eq!(tokens.token_type_ids.unwrap(), [0, 0, 0, 0, 0, 1, 1, 1]);
+        assert_eq!(tokens.attention_mask, [1; 8]);
+
+        let short = bundle.tokenize_pair("p", "x").unwrap();
+        assert_eq!(short.input_ids, [1, 3, 2, 4, 2]);
+    }
+
+    #[cfg(feature = "candle")]
+    #[test]
+    fn long_single_text_keeps_the_closing_special_token() {
+        let directory = tempfile::tempdir().unwrap();
+        let tokens = bundle(&directory, 5).tokenize(&"p ".repeat(50)).unwrap();
+        assert_eq!(tokens.input_ids, [1, 3, 3, 3, 2]);
+    }
 }
