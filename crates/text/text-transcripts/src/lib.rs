@@ -819,21 +819,36 @@ fn is_two_digits(value: &str) -> bool {
 }
 
 fn decode_basic_entities(text: &str) -> String {
-    text.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    // `&amp;` last, so `&amp;lt;` becomes the text `&lt;` and is not decoded again.
+    text.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
         .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
 }
 
 fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The header, and comment, style and region blocks. A cue whose identifier happens to be one
+/// of these words still has its timing line.
+fn is_webvtt_non_cue_block(lines: &[&str]) -> bool {
+    let first = lines[0];
+    first.starts_with("WEBVTT")
+        || (matches!(
+            first.split_whitespace().next(),
+            Some("NOTE" | "STYLE" | "REGION")
+        ) && !lines.iter().any(|line| line.contains("-->")))
+}
+
 fn parse_subtitle_blocks(text: &str, format: TranscriptFormat) -> Result<TranscriptionResult> {
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = text
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let mut segments = Vec::new();
 
     for block in normalized.split("\n\n") {
@@ -843,7 +858,7 @@ fn parse_subtitle_blocks(text: &str, format: TranscriptFormat) -> Result<Transcr
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>();
         if lines.is_empty()
-            || (format == TranscriptFormat::WebVtt && lines[0].starts_with("WEBVTT"))
+            || (format == TranscriptFormat::WebVtt && is_webvtt_non_cue_block(&lines))
         {
             continue;
         }
@@ -931,7 +946,9 @@ fn parse_timestamp_component(value: &str) -> Result<f64> {
 }
 
 fn whisper_confidence(avg_logprob: Option<f32>, no_speech_prob: Option<f32>) -> Option<f32> {
-    avg_logprob.or(no_speech_prob.map(|probability| 1.0 - probability))
+    avg_logprob
+        .map(|log_probability| log_probability.exp().clamp(0.0, 1.0))
+        .or(no_speech_prob.map(|probability| 1.0 - probability))
 }
 
 fn insert_optional(metadata: &mut BTreeMap<String, String>, key: &str, value: Option<&str>) {
@@ -1266,5 +1283,48 @@ mod tests {
             normalize_subtitle_text(&vtt.segments[0].text, options),
             "Hello VTT"
         );
+    }
+
+    #[test]
+    fn webvtt_comments_styles_and_byte_order_mark_are_not_cues() {
+        let parsed = parse_webvtt(
+            "\u{feff}WEBVTT - talk\n\nNOTE\nreviewed twice\n\nSTYLE\n::cue { color: red }\n\nREGION\nid:top\n\n00:01.000 --> 00:02.000\nhello\n\nNOTE one line\n\n00:02.000 --> 00:03.000\nNOTE this\n",
+        )
+        .unwrap();
+        let texts = parsed
+            .segments
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(texts, ["hello", "NOTE this"]);
+
+        let error = parse_webvtt("WEBVTT\n\nno timing here\n").unwrap_err();
+        assert!(error.to_string().contains("missing timestamp"));
+    }
+
+    #[test]
+    fn srt_byte_order_mark_does_not_change_the_first_index() {
+        let parsed = parse_srt("\u{feff}1\n00:00:00,000 --> 00:00:01,000\nhello\n").unwrap();
+        assert_eq!(parsed.segments[0].index, 1);
+    }
+
+    #[test]
+    fn whisper_log_probability_becomes_a_probability() {
+        let parsed = parse_whisper_json(
+            br#"{"segments":[{"start":0.0,"end":1.0,"text":"hi","avg_logprob":-0.25,"no_speech_prob":0.1}]}"#,
+        )
+        .unwrap();
+        let contract = TranscriptionContract::from(parsed);
+        let confidence = contract.segments[0].confidence.unwrap();
+        assert!((confidence - 0.7788).abs() < 1e-4, "{confidence}");
+    }
+
+    #[test]
+    fn escaped_entities_are_decoded_once() {
+        let normalized = normalize_subtitle_text(
+            "write &amp;lt; for a bracket",
+            SubtitleNormalizationOptions::default(),
+        );
+        assert_eq!(normalized, "write &lt; for a bracket");
     }
 }
