@@ -213,3 +213,31 @@ fn batched_inference_matches_per_text_labels() {
         }
     }
 }
+
+#[test]
+#[ignore = "downloads the multilingual NER preset and labels a text longer than its 512 tokens"]
+fn entities_are_found_at_the_end_of_a_long_text() {
+    let mut labeler =
+        CandleTokenClassifier::from_bundle(load_preset(ModelPreset::DistilbertMultilingualNerHrl))
+            .unwrap();
+    let text = format!(
+        "{}Angela Merkel lived in Berlin.",
+        "The weather was mild and the river ran slowly past the old mill. ".repeat(100)
+    );
+    let processing = TextProcessingOptions::default();
+    let sentences = split_sentence_spans(&text, &processing);
+    let tokens = tokenize(&text, &processing);
+    let entities =
+        extract_named_entities_with_labeler(&text, &sentences, &tokens, &mut labeler).unwrap();
+    let mentions = entities
+        .iter()
+        .map(|entity| (entity.mention.text.as_str(), entity.entity_type))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        mentions,
+        [
+            ("Angela Merkel", EntityType::Person),
+            ("Berlin", EntityType::Location)
+        ]
+    );
+}

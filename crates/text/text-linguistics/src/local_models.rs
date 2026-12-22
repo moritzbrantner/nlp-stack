@@ -61,6 +61,9 @@ pub const TOKEN_CLASSIFIER_BATCH_SIZE: usize = 16;
 pub struct CandleTokenClassifier {
     tokenizer: TokenizerBundle,
     labels: Vec<String>,
+    /// Tokens the model takes per sequence; longer texts run as overlapping windows.
+    #[cfg(all(feature = "candle", feature = "model-bundles"))]
+    max_tokens: Option<usize>,
     #[cfg(all(feature = "candle", feature = "model-bundles"))]
     model: std::sync::Arc<CandleTokenClassifierModel>,
 }
@@ -117,7 +120,7 @@ impl CandleTokenClassifier {
     pub fn from_bundle_on(bundle: ModelBundle, device: CandleDevice) -> Result<Self> {
         let config_path = required_bundle_file(&bundle, "config.json")?;
         let config = read_json(&config_path)?;
-        let tokenizer = tokenizer_with_model_limit(TokenizerBundle::from_bundle(&bundle)?, &config);
+        let tokenizer = TokenizerBundle::from_bundle(&bundle)?;
         let model_paths = bundle_files_with_extension(&bundle, "safetensors");
         if model_paths.is_empty() {
             return Err(invalid_argument(
@@ -129,6 +132,7 @@ impl CandleTokenClassifier {
         Ok(Self {
             tokenizer,
             labels: labels_from_config(&config),
+            max_tokens: model_max_tokens_from_config(&config),
             model: std::sync::Arc::new(model),
         })
     }
@@ -172,37 +176,53 @@ impl CandleTokenClassifier {
         self.classify_tokenized_batch(&inputs)
     }
 
-    /// Classifies tokenized texts in padded batches; see [`Self::classify_batch`].
+    /// Classifies tokenized texts in padded batches; see [`Self::classify_batch`]. A text with
+    /// more tokens than the model takes is labelled in overlapping windows.
     pub fn classify_tokenized_batch(
         &self,
         inputs: &[(&str, &TokenizedText)],
     ) -> Result<Vec<Vec<RawPrediction>>> {
         #[cfg(all(feature = "candle", feature = "model-bundles"))]
         {
+            let mut windows = inputs
+                .iter()
+                .enumerate()
+                .flat_map(|(index, (_, tokens))| token_windows(index, tokens, self.max_tokens))
+                .collect::<Vec<_>>();
             // Batch sequences of similar length together to keep padding small.
-            let mut order = (0..inputs.len()).collect::<Vec<_>>();
-            order.sort_by_key(|&index| inputs[index].1.input_ids.len());
-            let mut results = vec![Vec::new(); inputs.len()];
-            for chunk in order.chunks(TOKEN_CLASSIFIER_BATCH_SIZE) {
+            windows.sort_by_key(|window| window.tokens.input_ids.len());
+            // Row-major logits `[tokens, labels]` of each whole text.
+            let mut text_logits = vec![Vec::new(); inputs.len()];
+            let mut label_count = 0;
+            for chunk in windows.chunks(TOKEN_CLASSIFIER_BATCH_SIZE) {
                 let batch = chunk
                     .iter()
-                    .map(|&index| inputs[index].1)
+                    .map(|window| window.tokens.as_ref())
                     .collect::<Vec<_>>();
-                let (logits, sequence, label_count) = self.model.forward(&batch)?;
-                for (row, &index) in chunk.iter().enumerate() {
-                    let (text, tokens) = inputs[index];
-                    let length = tokens.input_ids.len();
-                    let start = row * sequence * label_count;
-                    results[index] = token_predictions_from_logits(
-                        text,
-                        tokens,
-                        &logits[start..start + length * label_count],
-                        &[length, label_count],
-                        &self.labels,
-                    )?;
+                let (logits, sequence, labels) = self.model.forward(&batch)?;
+                label_count = labels;
+                for (row, window) in chunk.iter().enumerate() {
+                    let target = &mut text_logits[window.input];
+                    target.resize(inputs[window.input].1.input_ids.len() * labels, 0.0);
+                    let from = (row * sequence + window.labelled.start) * labels;
+                    let to = window.target * labels;
+                    let count = window.labelled.len() * labels;
+                    target[to..to + count].copy_from_slice(&logits[from..from + count]);
                 }
             }
-            Ok(results)
+            inputs
+                .iter()
+                .zip(&text_logits)
+                .map(|((text, tokens), logits)| {
+                    token_predictions_from_logits(
+                        text,
+                        tokens,
+                        logits,
+                        &[tokens.input_ids.len(), label_count],
+                        &self.labels,
+                    )
+                })
+                .collect()
         }
         #[cfg(not(all(feature = "candle", feature = "model-bundles")))]
         {
@@ -217,6 +237,78 @@ impl CandleTokenClassifier {
 impl SequenceLabeler for CandleTokenClassifier {
     fn label_text(&mut self, text: &str) -> Result<Vec<RawPrediction>> {
         self.classify(text)
+    }
+}
+
+/// Tokens two neighbouring windows of a long text share. Each token is labelled by the window
+/// that shows more of its surroundings.
+#[cfg(all(feature = "candle", feature = "model-bundles"))]
+const WINDOW_OVERLAP: usize = 128;
+
+/// One model-sized row of a tokenized text.
+#[cfg(all(feature = "candle", feature = "model-bundles"))]
+struct TokenWindow<'a> {
+    /// Index of the text in the caller's inputs.
+    input: usize,
+    tokens: std::borrow::Cow<'a, TokenizedText>,
+    /// Positions in `tokens` this window labels.
+    labelled: std::ops::Range<usize>,
+    /// Position in the whole text's tokens of the first labelled token.
+    target: usize,
+}
+
+/// Splits `tokens` into windows of at most `max_tokens`, each closed by the text's leading and
+/// trailing special tokens (the ones without source offsets).
+#[cfg(all(feature = "candle", feature = "model-bundles"))]
+fn token_windows(
+    input: usize,
+    tokens: &TokenizedText,
+    max_tokens: Option<usize>,
+) -> Vec<TokenWindow<'_>> {
+    let total = tokens.input_ids.len();
+    let max_tokens = max_tokens.unwrap_or(usize::MAX);
+    if total <= max_tokens {
+        return vec![TokenWindow {
+            input,
+            tokens: std::borrow::Cow::Borrowed(tokens),
+            labelled: 0..total,
+            target: 0,
+        }];
+    }
+    let has_source =
+        |offset: &Option<(usize, usize)>| offset.is_some_and(|(start, end)| start < end);
+    let content_start = tokens.offsets.iter().position(has_source).unwrap_or(0);
+    let content_end = tokens
+        .offsets
+        .iter()
+        .rposition(has_source)
+        .map_or(total, |last| last + 1);
+    let special = content_start + (total - content_end);
+    let room = max_tokens.saturating_sub(special).max(1);
+    let overlap = WINDOW_OVERLAP.min(room / 2);
+
+    let mut windows = Vec::new();
+    let mut start = content_start;
+    let mut target = content_start;
+    loop {
+        let end = (start + room).min(content_end);
+        let labelled_end = if end == content_end {
+            end
+        } else {
+            end - overlap / 2
+        };
+        let local = |position: usize| position - start + content_start;
+        windows.push(TokenWindow {
+            input,
+            tokens: std::borrow::Cow::Owned(tokens.window(content_start, start..end, content_end)),
+            labelled: local(target)..local(labelled_end),
+            target,
+        });
+        if end == content_end {
+            return windows;
+        }
+        target = labelled_end;
+        start = end - overlap;
     }
 }
 
@@ -307,14 +399,6 @@ pub fn softmax(logits: &[f32]) -> Vec<f32> {
         *value /= total;
     }
     values
-}
-
-#[cfg(all(feature = "candle", feature = "model-bundles"))]
-fn tokenizer_with_model_limit(tokenizer: TokenizerBundle, config: &Value) -> TokenizerBundle {
-    match model_max_tokens_from_config(config) {
-        Some(max_tokens) => tokenizer.max_length(max_tokens),
-        None => tokenizer,
-    }
 }
 
 #[cfg(all(feature = "candle", feature = "model-bundles"))]
@@ -745,4 +829,51 @@ fn candle_error(error: candle_core::Error) -> DetectError {
 
 fn invalid_argument(message: impl Into<String>) -> DetectError {
     DetectError::InvalidArgument(message.into())
+}
+
+#[cfg(all(test, feature = "candle", feature = "model-bundles"))]
+mod tests {
+    use super::*;
+
+    /// `[CLS]`, `content` one-byte tokens with ids from 10, `[SEP]`.
+    fn tokens(content: usize) -> TokenizedText {
+        let ids = (0..content as i64).map(|index| index + 10);
+        TokenizedText {
+            input_ids: [1].into_iter().chain(ids).chain([2]).collect(),
+            attention_mask: vec![1; content + 2],
+            token_type_ids: Some(vec![0; content + 2]),
+            offsets: [Some((0, 0))]
+                .into_iter()
+                .chain((0..content).map(|index| Some((index, index + 1))))
+                .chain([Some((0, 0))])
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn windows_label_every_token_of_a_long_text_once() {
+        for (content, max_tokens) in [(511, 512), (512, 512), (2_000, 512), (30, 8), (30, 3)] {
+            let whole = tokens(content);
+            let windows = token_windows(4, &whole, Some(max_tokens));
+            assert!(windows.len() > 1, "{content} in {max_tokens}");
+            let mut labelled = Vec::new();
+            for window in &windows {
+                let ids = &window.tokens.input_ids;
+                assert!(ids.len() <= max_tokens);
+                assert_eq!((ids[0], ids[ids.len() - 1], window.input), (1, 2, 4));
+                assert_eq!(window.target, 1 + labelled.len());
+                labelled.extend_from_slice(&ids[window.labelled.clone()]);
+            }
+            assert_eq!(labelled, whole.input_ids[1..=content]);
+        }
+    }
+
+    #[test]
+    fn a_fitting_text_is_one_whole_window() {
+        let whole = tokens(6);
+        let windows = token_windows(0, &whole, Some(8));
+        assert_eq!(windows.len(), 1);
+        assert_eq!(*windows[0].tokens, whole);
+        assert_eq!((windows[0].labelled.clone(), windows[0].target), (0..8, 0));
+    }
 }
