@@ -4,6 +4,7 @@ use text_core::Result;
 use text_core::{Sentence, TextSpan, Token};
 
 use crate::local_models::{RawPrediction, SequenceLabeler};
+use crate::tokenization::OverlapIndex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 /// Variants describing entity type.
@@ -125,10 +126,11 @@ pub fn named_entities_from_model_predictions(
         .collect::<Vec<_>>();
     pieces.sort_by_key(|piece| (piece.byte_start, piece.byte_end));
 
+    let overlaps = OverlapIndex::new(pieces.iter().map(|piece| piece.byte_start..piece.byte_end));
     let mut entities = Vec::new();
     let mut current = Vec::<ModelEntityToken>::new();
-    for token in tokens {
-        let word = pieces
+    for (token_index, token) in tokens.iter().enumerate() {
+        let word = pieces[overlaps.candidates(token.span)]
             .iter()
             .find(|piece| byte_ranges_overlap(piece.byte_start, piece.byte_end, token.span))
             .and_then(|first| {
@@ -136,6 +138,7 @@ pub fn named_entities_from_model_predictions(
                 Some(ModelEntityToken {
                     entity_type,
                     prefix,
+                    token_index,
                     byte_start: token.span.byte_start,
                     byte_end: token.span.byte_end,
                     score: first.score,
@@ -151,9 +154,7 @@ pub fn named_entities_from_model_predictions(
             }
         };
         if starts_new && !current.is_empty() {
-            if let Some(entity) =
-                build_model_entity(entities.len(), text, sentences, tokens, &current)
-            {
+            if let Some(entity) = build_model_entity(entities.len(), text, sentences, &current) {
                 entities.push(entity);
             }
             current.clear();
@@ -163,8 +164,7 @@ pub fn named_entities_from_model_predictions(
         }
     }
     if !current.is_empty() {
-        if let Some(entity) = build_model_entity(entities.len(), text, sentences, tokens, &current)
-        {
+        if let Some(entity) = build_model_entity(entities.len(), text, sentences, &current) {
             entities.push(entity);
         }
     }
@@ -323,6 +323,7 @@ enum ModelEntityPrefix {
 struct ModelEntityToken {
     entity_type: EntityType,
     prefix: ModelEntityPrefix,
+    token_index: usize,
     byte_start: usize,
     byte_end: usize,
     score: f32,
@@ -388,24 +389,19 @@ fn build_model_entity(
     index: usize,
     text: &str,
     sentences: &[Sentence],
-    tokens: &[Token],
     parts: &[ModelEntityToken],
 ) -> Option<NamedEntity> {
     let first = parts.first()?;
     let last = parts.last()?;
     let span = TextSpan::from_byte_range(text, first.byte_start, last.byte_end).ok()?;
-    let token_start = tokens
-        .iter()
-        .position(|token| byte_ranges_overlap(span.byte_start, span.byte_end, token.span))?;
-    let token_end = tokens
-        .iter()
-        .rposition(|token| byte_ranges_overlap(span.byte_start, span.byte_end, token.span))?
-        + 1;
     let mention_text = text[span.byte_start..span.byte_end].to_string();
+    // Sentences are in text order: the first one ending after the mention starts.
+    let sentence_index =
+        sentences.partition_point(|sentence| sentence.span.byte_end <= span.byte_start);
     let sentence_index = sentences
-        .iter()
-        .position(|sentence| spans_overlap(sentence.span, span))
-        .unwrap_or(0);
+        .get(sentence_index)
+        .filter(|sentence| spans_overlap(sentence.span, span))
+        .map_or(0, |_| sentence_index);
     let confidence = parts.iter().map(|part| part.score).sum::<f32>() / parts.len() as f32;
     Some(NamedEntity {
         id: format!("mention-model-{index}"),
@@ -416,8 +412,8 @@ fn build_model_entity(
         },
         normalized: mention_text.to_lowercase(),
         sentence_index,
-        token_start,
-        token_end,
+        token_start: first.token_index,
+        token_end: last.token_index + 1,
         confidence,
     })
 }

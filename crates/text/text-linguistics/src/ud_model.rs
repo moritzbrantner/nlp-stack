@@ -564,7 +564,7 @@ impl UdModel {
             .tokenizer
             .encode(owned, true)
             .map_err(|err| DetectError::Source(format!("tokenization failed: {err}")))?;
-        if encoding.get_ids().len() > 512 {
+        let Some(ids) = encoder_ids(&encoding, words.len()) else {
             let (left, right) = words.split_at(words.len() / 2);
             let mut out = self.analyze_words(left)?;
             let left_root = out.iter().position(|word| word.head == 0).unwrap_or(0) + 1;
@@ -578,7 +578,7 @@ impl UdModel {
                 word
             }));
             return Ok(out);
-        }
+        };
 
         let mut first_subword = vec![None; words.len()];
         for (position, word_id) in encoding.get_word_ids().iter().enumerate() {
@@ -590,8 +590,7 @@ impl UdModel {
             }
         }
 
-        let ids = encoding.get_ids();
-        let input_ids = Tensor::new(ids, &self.device)
+        let input_ids = Tensor::new(ids.as_slice(), &self.device)
             .and_then(|tensor| tensor.unsqueeze(0))
             .map_err(candle_error)?;
         let attention =
@@ -679,6 +678,25 @@ impl UdModel {
         }
         Ok(out)
     }
+}
+
+/// Subwords the XLM-R encoder takes, special tokens included.
+#[cfg(all(feature = "candle", feature = "model-bundles"))]
+const MAX_SUBWORDS: usize = 512;
+
+/// The encoder input for `word_count` words, or `None` when they must be split first. One
+/// word can be longer than the encoder on its own (a URL, a base64 blob); only its first
+/// subword is read, so its tail is cut and the closing `</s>` kept.
+#[cfg(all(feature = "candle", feature = "model-bundles"))]
+fn encoder_ids(encoding: &tokenizers::Encoding, word_count: usize) -> Option<Vec<u32>> {
+    let mut ids = encoding.get_ids().to_vec();
+    if ids.len() > MAX_SUBWORDS {
+        if word_count > 1 {
+            return None;
+        }
+        ids.drain(MAX_SUBWORDS - 1..ids.len() - 1);
+    }
+    Some(ids)
 }
 
 #[cfg(all(feature = "candle", feature = "model-bundles"))]
@@ -892,4 +910,38 @@ pub fn parse_ud_feats(value: &str) -> MorphTagSet {
         }
     }
     MorphTagSet { features }
+}
+
+#[cfg(all(test, feature = "candle", feature = "model-bundles"))]
+mod tests {
+    use super::*;
+
+    fn encoding(ids: Vec<u32>) -> tokenizers::Encoding {
+        let len = ids.len();
+        tokenizers::Encoding::new(
+            ids,
+            vec![0; len],
+            vec![String::new(); len],
+            vec![None; len],
+            vec![(0, 0); len],
+            vec![0; len],
+            vec![1; len],
+            Vec::new(),
+            Default::default(),
+        )
+    }
+
+    #[test]
+    fn one_word_longer_than_the_encoder_is_cut_instead_of_split() {
+        let ids = (0..2_000).collect::<Vec<_>>();
+        let cut = encoder_ids(&encoding(ids.clone()), 1).unwrap();
+        assert_eq!(cut.len(), MAX_SUBWORDS);
+        assert_eq!((cut[0], cut[510], cut[511]), (0, 510, 1_999));
+
+        assert_eq!(encoder_ids(&encoding(ids), 2), None);
+        assert_eq!(
+            encoder_ids(&encoding(vec![0, 7, 2]), 1),
+            Some(vec![0, 7, 2])
+        );
+    }
 }

@@ -223,12 +223,17 @@ pub fn align_tokenized_text(
         })
         .collect::<Vec<_>>();
 
+    let overlaps = OverlapIndex::new(subwords.iter().map(|subword| {
+        subword
+            .span
+            .map_or(0..0, |span| span.byte_start..span.byte_end)
+    }));
     let aligned_tokens = tokens
         .iter()
         .cloned()
         .enumerate()
         .map(|(token_index, token)| {
-            let subword_indices = subwords
+            let subword_indices = subwords[overlaps.candidates(token.span)]
                 .iter()
                 .filter_map(|subword| {
                     let span = subword.span?;
@@ -248,6 +253,44 @@ pub fn align_tokenized_text(
         subwords,
         aligned_tokens,
     })
+}
+
+/// Narrows an overlap query over many byte ranges to the few that can match, in any range
+/// order; fast when the ranges are roughly in text order. Empty ranges never match.
+pub(crate) struct OverlapIndex {
+    /// Largest end among ranges `..=index`.
+    max_end: Vec<usize>,
+    /// Smallest start among ranges `index..`.
+    min_start: Vec<usize>,
+}
+
+impl OverlapIndex {
+    pub(crate) fn new(ranges: impl Iterator<Item = std::ops::Range<usize>>) -> Self {
+        let mut max_end = Vec::new();
+        let mut min_start = Vec::new();
+        for range in ranges {
+            let (start, end) = if range.is_empty() {
+                (usize::MAX, 0)
+            } else {
+                (range.start, range.end)
+            };
+            max_end.push(end.max(max_end.last().copied().unwrap_or(0)));
+            min_start.push(start);
+        }
+        for index in (1..min_start.len()).rev() {
+            min_start[index - 1] = min_start[index - 1].min(min_start[index]);
+        }
+        Self { max_end, min_start }
+    }
+
+    /// Indices of every range that can overlap `span`; callers still check each one.
+    pub(crate) fn candidates(&self, span: TextSpan) -> std::ops::Range<usize> {
+        let first = self.max_end.partition_point(|end| *end <= span.byte_start);
+        let last = self
+            .min_start
+            .partition_point(|start| *start < span.byte_end);
+        first..last.max(first)
+    }
 }
 
 fn spans_overlap(left: TextSpan, right: TextSpan) -> bool {

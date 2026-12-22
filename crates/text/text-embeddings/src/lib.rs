@@ -456,18 +456,7 @@ pub struct OnnxTextEmbedder<R = UnavailableOnnxRunner> {
 impl OnnxTextEmbedder<UnavailableOnnxRunner> {
     /// Builds this value from bundle.
     pub fn from_bundle(bundle: ModelBundle) -> Result<Self> {
-        let info = validate_onnx_bundle(&bundle)?;
-        Ok(Self {
-            tokenizer: TokenizerBundle::new(info.tokenizer_path),
-            runner: UnavailableOnnxRunner,
-            pooling: PoolingStrategy::Mean,
-            normalize: true,
-            revision: Some(bundle.manifest.revision.clone()),
-            prompts: EmbeddingPrompts::none(),
-            model_name: bundle.manifest.name,
-            dimensions: embedding_dimensions_from_config_path(&info.config_path)?,
-            max_tokens: model_max_tokens_from_config_path(&info.config_path)?,
-        })
+        Self::from_runner(bundle, UnavailableOnnxRunner)
     }
 }
 
@@ -476,17 +465,7 @@ impl OnnxTextEmbedder<NativeOnnxRunner> {
     /// Builds this value from bundle.
     pub fn from_bundle(bundle: ModelBundle) -> Result<Self> {
         let info = validate_onnx_bundle(&bundle)?;
-        Ok(Self {
-            tokenizer: TokenizerBundle::new(info.tokenizer_path),
-            runner: NativeOnnxRunner::new(info.model_path)?,
-            pooling: PoolingStrategy::Mean,
-            normalize: true,
-            revision: Some(bundle.manifest.revision.clone()),
-            prompts: EmbeddingPrompts::none(),
-            model_name: bundle.manifest.name,
-            dimensions: embedding_dimensions_from_config_path(&info.config_path)?,
-            max_tokens: model_max_tokens_from_config_path(&info.config_path)?,
-        })
+        Self::from_runner(bundle, NativeOnnxRunner::new(info.model_path)?)
     }
 }
 
@@ -495,8 +474,11 @@ impl<R: OnnxTextEmbeddingRunner> OnnxTextEmbedder<R> {
     /// Builds this value from runner.
     pub fn from_runner(bundle: ModelBundle, runner: R) -> Result<Self> {
         let info = validate_onnx_bundle(&bundle)?;
+        let max_tokens = model_max_tokens_from_config_path(&info.config_path)?;
+        let mut tokenizer = TokenizerBundle::new(info.tokenizer_path);
+        tokenizer.max_length = max_tokens;
         Ok(Self {
-            tokenizer: TokenizerBundle::new(info.tokenizer_path),
+            tokenizer,
             runner,
             pooling: PoolingStrategy::Mean,
             normalize: true,
@@ -504,7 +486,7 @@ impl<R: OnnxTextEmbeddingRunner> OnnxTextEmbedder<R> {
             prompts: EmbeddingPrompts::none(),
             model_name: bundle.manifest.name,
             dimensions: embedding_dimensions_from_config_path(&info.config_path)?,
-            max_tokens: model_max_tokens_from_config_path(&info.config_path)?,
+            max_tokens,
         })
     }
 }
@@ -1743,6 +1725,58 @@ mod tests {
     fn candle_embedder_session_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<CandleTextEmbedder>();
+    }
+
+    #[cfg(all(feature = "tokenizers", feature = "model-bundles"))]
+    #[test]
+    fn onnx_embedder_cuts_long_text_to_the_model_limit() {
+        struct TokenCounter(std::sync::Arc<std::sync::Mutex<Vec<Vec<i64>>>>);
+        impl OnnxTextEmbeddingRunner for TokenCounter {
+            fn run_embeddings(&self, tokens: &TokenizedText) -> Result<(Vec<f32>, Vec<usize>)> {
+                let len = tokens.input_ids.len();
+                self.0.lock().unwrap().push(tokens.input_ids.clone());
+                Ok((vec![1.0; len * 2], vec![1, len, 2]))
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("onnx-limit-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut files = serde_json::Map::new();
+        for (name, content) in [
+            (
+                "config.json",
+                r#"{"model_type": "bert", "max_position_embeddings": 6, "hidden_size": 2}"#,
+            ),
+            (
+                "tokenizer.json",
+                r#"{"version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
+                    "normalizer": null, "pre_tokenizer": {"type": "Whitespace"},
+                    "post_processor": {"type": "BertProcessing", "sep": ["[SEP]", 2], "cls": ["[CLS]", 1]},
+                    "decoder": null,
+                    "model": {"type": "WordLevel", "vocab": {"[UNK]": 0, "[CLS]": 1, "[SEP]": 2, "a": 3}, "unk_token": "[UNK]"}}"#,
+            ),
+            ("model.onnx", "placeholder"),
+        ] {
+            fs::write(root.join(name), content).unwrap();
+            files.insert(
+                name.to_string(),
+                serde_json::json!({"remote_path": name, "local_path": name, "size_bytes": content.len()}),
+            );
+        }
+        let manifest = serde_json::json!({
+            "schema_version": 1, "name": "limit", "repo_id": "local/limit", "revision": "main",
+            "task": "text_embedding", "files": files,
+        });
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let bundle = ModelBundle::load(&root).unwrap();
+
+        let seen = std::sync::Arc::default();
+        let embedder =
+            OnnxTextEmbedder::from_runner(bundle, TokenCounter(std::sync::Arc::clone(&seen)))
+                .unwrap();
+        embedder.embed_text(&"a ".repeat(50)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(*seen.lock().unwrap(), [vec![1, 3, 3, 3, 3, 2]]);
     }
 
     #[test]

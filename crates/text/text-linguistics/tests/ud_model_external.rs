@@ -443,3 +443,15 @@ fn pos_tags_round_trip_ud_labels() {
         assert_eq!(PosTag::from_ud(tag.as_ud()), Some(tag));
     }
 }
+
+#[test]
+#[ignore = "downloads the pinned English COMBO checkpoint"]
+fn a_word_longer_than_the_encoder_is_analyzed() {
+    let url = format!("https://example.org/{}", "Zm9vYmFy4Q9x".repeat(200));
+    let words = ["See", url.as_str(), "for", "details", "."];
+    let analysis = model(UdModelPreset::ComboEnglishEwt)
+        .analyze_words(&words)
+        .unwrap();
+    assert_eq!(analysis.len(), words.len());
+    assert_eq!(analysis[0].upos, PosTag::Verb);
+}

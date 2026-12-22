@@ -45,6 +45,39 @@ impl TokenizedText {
         }
         self.offsets.truncate(max_length);
     }
+
+    /// Keeps the special tokens around the content (`..content_start` and `content_end..`)
+    /// and only the `window` part of the content.
+    #[cfg(all(feature = "candle", feature = "model-bundles"))]
+    pub(crate) fn window(
+        &self,
+        content_start: usize,
+        window: std::ops::Range<usize>,
+        content_end: usize,
+    ) -> Self {
+        fn keep<T: Copy>(
+            values: &[T],
+            content_start: usize,
+            window: &std::ops::Range<usize>,
+            content_end: usize,
+        ) -> Vec<T> {
+            [
+                &values[..content_start],
+                &values[window.clone()],
+                &values[content_end..],
+            ]
+            .concat()
+        }
+        Self {
+            input_ids: keep(&self.input_ids, content_start, &window, content_end),
+            attention_mask: keep(&self.attention_mask, content_start, &window, content_end),
+            token_type_ids: self
+                .token_type_ids
+                .as_ref()
+                .map(|values| keep(values, content_start, &window, content_end)),
+            offsets: keep(&self.offsets, content_start, &window, content_end),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
