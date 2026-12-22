@@ -6,7 +6,7 @@ requires-python = "==3.15.*"
 license = "MIT OR Apache-2.0"
 dependencies = [
     "stanza==1.15.1",
-    "torch==2.15.0",
+    "torch==2.16.0+cpu",
 ]
 
 [tool.uv]
