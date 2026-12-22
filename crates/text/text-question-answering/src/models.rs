@@ -142,37 +142,56 @@ pub fn decode_question_answering_spans(
             if options.min_score.is_some_and(|min_score| score < min_score) {
                 continue;
             }
-            let char_start = context[..byte_start].chars().count();
-            let char_end = char_start + context[byte_start..byte_end].chars().count();
-            let mut prediction = RawPrediction {
-                kind: Some("answer_span".to_string()),
-                text: Some(context[byte_start..byte_end].to_string()),
-                score: Some(score),
-                ..RawPrediction::default()
-            };
-            prediction
-                .attributes
-                .insert("byte_start".to_string(), byte_start.to_string());
-            prediction
-                .attributes
-                .insert("byte_end".to_string(), byte_end.to_string());
-            prediction
-                .attributes
-                .insert("char_start".to_string(), char_start.to_string());
-            prediction
-                .attributes
-                .insert("char_end".to_string(), char_end.to_string());
-            spans.push(prediction);
+            spans.push((score, byte_start, byte_end));
         }
     }
+    spans.sort_by(|left, right| right.0.total_cmp(&left.0));
+    spans.truncate(top_k);
+    Ok(spans
+        .into_iter()
+        .map(|(score, byte_start, byte_end)| {
+            let text = &context[byte_start..byte_end];
+            let char_start = context[..byte_start].chars().count();
+            let char_end = char_start + text.chars().count();
+            RawPrediction {
+                kind: Some("answer_span".to_string()),
+                text: Some(text.to_string()),
+                score: Some(score),
+                attributes: [
+                    ("byte_start", byte_start),
+                    ("byte_end", byte_end),
+                    ("char_start", char_start),
+                    ("char_end", char_end),
+                ]
+                .into_iter()
+                .map(|(name, offset)| (name.to_string(), offset.to_string()))
+                .collect(),
+                ..RawPrediction::default()
+            }
+        })
+        .collect())
+}
+
+#[cfg(feature = "local-onnx")]
+/// Merges the ranked spans of overlapping context windows: best score first, each source span
+/// once.
+fn best_distinct_spans(mut spans: Vec<RawPrediction>, top_k: usize) -> Vec<RawPrediction> {
     spans.sort_by(|left, right| {
         right
             .score
             .unwrap_or(0.0)
             .total_cmp(&left.score.unwrap_or(0.0))
     });
-    spans.truncate(top_k);
-    Ok(spans)
+    let mut best = Vec::<RawPrediction>::new();
+    for span in spans {
+        if best.len() == top_k.max(1) {
+            break;
+        }
+        if best.iter().all(|kept| kept.attributes != span.attributes) {
+            best.push(span);
+        }
+    }
+    best
 }
 
 #[cfg(feature = "local-onnx")]
@@ -225,15 +244,19 @@ impl OnnxQuestionAnswerer {
 #[cfg(feature = "local-onnx")]
 impl QuestionAnsweringBackend for OnnxQuestionAnswerer {
     fn answer(&mut self, question: &str, context: &str) -> Result<Vec<RawPrediction>> {
-        let tokens = self.tokenizer.tokenize_pair(question, context)?;
-        let (start_logits, end_logits) = run_onnx_question_answerer(&mut self.session, &tokens)?;
-        decode_question_answering_spans(
-            context,
-            &tokens,
-            &start_logits,
-            &end_logits,
-            self.decode_options,
-        )
+        let mut predictions = Vec::new();
+        for tokens in self.tokenizer.tokenize_windows(question, context)? {
+            let (start_logits, end_logits) =
+                run_onnx_question_answerer(&mut self.session, &tokens)?;
+            predictions.extend(decode_question_answering_spans(
+                context,
+                &tokens,
+                &start_logits,
+                &end_logits,
+                self.decode_options,
+            )?);
+        }
+        Ok(best_distinct_spans(predictions, self.decode_options.top_k))
     }
 
     fn runtime(&self) -> QuestionAnsweringRuntime {
@@ -272,11 +295,26 @@ fn tokenizer_with_model_limit(tokenizer: TokenizerBundle, config: &Value) -> Tok
 
 #[cfg(feature = "local-onnx")]
 fn model_max_tokens_from_config(config: &Value) -> Option<usize> {
-    config
+    let positions = config
         .get("max_position_embeddings")
         .or_else(|| config.get("max_seq_len"))
         .and_then(Value::as_u64)
-        .and_then(|value| usize::try_from(value).ok())
+        .and_then(|value| usize::try_from(value).ok())?;
+    // RoBERTa-family position ids start after the padding id (`pad_token_id + 1`), so
+    // 514 position embeddings hold 512 tokens.
+    if matches!(
+        config.get("model_type").and_then(Value::as_str),
+        Some("xlm-roberta" | "roberta")
+    ) {
+        let offset = config
+            .get("pad_token_id")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .unwrap_or(1)
+            + 1;
+        return positions.checked_sub(offset);
+    }
+    Some(positions)
 }
 
 #[cfg(feature = "local-onnx")]
@@ -403,4 +441,35 @@ fn runtime_onnx_error(error: runtime_onnx::OnnxRuntimeError) -> DetectError {
 #[cfg(feature = "local-onnx")]
 fn invalid_argument(message: impl Into<String>) -> DetectError {
     DetectError::InvalidArgument(message.into())
+}
+
+#[cfg(all(test, feature = "local-onnx"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roberta_position_embeddings_hold_two_tokens_less() {
+        let limit = |config: Value| model_max_tokens_from_config(&config);
+        assert_eq!(
+            limit(serde_json::json!({
+                "model_type": "roberta", "pad_token_id": 1, "max_position_embeddings": 514
+            })),
+            Some(512)
+        );
+        assert_eq!(
+            limit(serde_json::json!({"model_type": "bert", "max_position_embeddings": 512})),
+            Some(512)
+        );
+    }
+
+    #[test]
+    fn overlapping_windows_report_a_span_once() {
+        let span = |start: &str, score| RawPrediction {
+            score: Some(score),
+            attributes: BTreeMap::from([("byte_start".to_string(), start.to_string())]),
+            ..RawPrediction::default()
+        };
+        let best = best_distinct_spans(vec![span("4", 0.5), span("9", 0.4), span("4", 0.7)], 2);
+        assert_eq!(best, [span("4", 0.7), span("9", 0.4)]);
+    }
 }
