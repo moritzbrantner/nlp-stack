@@ -10,12 +10,23 @@ fn cli_adapter_reports_wrapped_library() {
 }
 
 #[test]
-fn cli_adapter_runs_default_workflow() {
-    // The analysis needs the linguistic models, which this build does not include.
-    let error = text_generation_linguistics_cli::run_operation(
+fn model_errors_identify_the_requested_operation() {
+    for operation in [
         "generationLinguistics.synthesizeFromAnalysis",
-        serde_json::json!({"id": "analysis-doc", "text": "Alice presented the tokenizer roadmap in Berlin."}),
-    )
-    .expect_err("no linguistic models in this build");
-    assert!(error.to_string().contains("missing_dependency"), "{error}");
+        "generationLinguistics.analysisTerms",
+        "generationLinguistics.trainAnalysis",
+    ] {
+        let error = text_generation_linguistics_cli::run_operation(
+            operation,
+            serde_json::json!({"id": "analysis-doc", "text": "Alice presented the tokenizer roadmap in Berlin."}),
+        )
+        .expect_err("no model bundles installed");
+        let typed = runtime_core::parse_surface_error(&error).unwrap_or_else(|| panic!("{error}"));
+        assert_eq!(typed.code, "missing_dependency");
+        assert_eq!(
+            typed.operation,
+            Some(runtime_core::OperationId::new(operation))
+        );
+        assert_eq!(typed.details["dependency"], "linguistic models");
+    }
 }

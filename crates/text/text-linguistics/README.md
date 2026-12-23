@@ -20,7 +20,11 @@ The stable surface is the analysis pipeline, its request options, serializable
 analysis records, tokenizer policy types, and transcript-contract adapters
 behind the `transcripts` feature. Default constructors select the local NER and
 UD models without downloads: the analysis fails when a needed bundle is missing
-or the build lacks `candle,model-bundles`. `LinguisticAnalysisOptions::without_models()`
+or the build lacks `candle,model-bundles`. With both features enabled and downloads
+off, a missing manifest returns `LinguisticAnalysisError::ModelRequired` with
+the bundle name and a setup hint for its revision. CLI and server adapters report
+`missing_dependency` for the requested operation. Invalid manifests retain their
+decoding errors. `LinguisticAnalysisOptions::without_models()`
 (or the per-layer `disabled()` constructors) runs only the model-free operations;
 every disabled layer reports `Unsupported` per sentence.
 

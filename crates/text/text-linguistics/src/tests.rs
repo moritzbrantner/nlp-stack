@@ -1163,3 +1163,53 @@ fn missing_model_remains_typed_through_shared_detect_error() {
             if capability == "entity recognition" && hint == "configure an entity model"
     ));
 }
+
+#[cfg(all(feature = "candle", feature = "model-bundles"))]
+#[test]
+fn missing_local_manifests_identify_the_requested_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut syntax = LinguisticAnalysisOptions::without_models();
+    syntax.morphology = MorphologyOptions::local_model();
+    syntax.morphology.bundle_dir = dir.path().into();
+    let mut entities = LinguisticAnalysisOptions::without_models();
+    entities.entity_recognition = EntityRecognitionOptions::local_model();
+    entities.entity_recognition.bundle_dir = dir.path().into();
+    let ner = entities.entity_recognition.preset.as_str();
+    for (mut options, name) in [
+        (syntax, UdModelPreset::ComboEnglishEwt.as_str()),
+        (entities, ner),
+    ] {
+        options.processing.language = Some("en".into());
+        options.language_detection.sentence_level = false;
+        let error = analyze_text("Alice visited Berlin.", &options).unwrap_err();
+        let LinguisticAnalysisError::ModelRequired { capability, hint } = error else {
+            panic!("expected missing {name}, got {error:?}");
+        };
+        assert_eq!(capability, name);
+        assert!(hint.contains(name), "{hint}");
+    }
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
+
+#[cfg(all(feature = "candle", feature = "model-bundles"))]
+#[test]
+fn malformed_local_manifest_remains_a_source_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let preset = UdModelPreset::ComboEnglishEwt;
+    let bundle = dir.path().join(preset.as_str()).join(preset.revision());
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("manifest.json"), "{").unwrap();
+    let mut options = LinguisticAnalysisOptions::without_models();
+    options.morphology = MorphologyOptions::local_model();
+    options.morphology.bundle_dir = dir.path().into();
+    options.processing.language = Some("en".into());
+    options.language_detection.sentence_level = false;
+    let error = analyze_text("Alice visited Berlin.", &options).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            LinguisticAnalysisError::Detect(DetectError::Source(_))
+        ),
+        "{error:?}"
+    );
+}

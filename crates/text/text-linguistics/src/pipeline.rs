@@ -1372,7 +1372,12 @@ impl From<SyntaxBackendError> for LinguisticAnalysisError {
 
 impl From<DetectError> for LinguisticAnalysisError {
     fn from(error: DetectError) -> Self {
-        Self::Detect(error)
+        match error {
+            DetectError::ModelRequired { capability, hint } => {
+                Self::ModelRequired { capability, hint }
+            }
+            other => Self::Detect(other),
+        }
     }
 }
 
@@ -2015,16 +2020,12 @@ fn cached_ud_model(source: &UdModelSource) -> Result<std::sync::Arc<UdModel>> {
             .progress(source.download_progress)
             .max_retries(source.max_retries),
     );
-    let ensure = |spec: model_runtime::HuggingFaceModelSpec| -> Result<ModelBundle> {
-        let revision = spec.revision_value().unwrap_or("main").to_string();
-        match store.load(&spec.name, &revision) {
-            Ok(bundle) => Ok(bundle),
-            Err(_) if source.auto_download => store.download(&spec).map_err(model_runtime_error),
-            Err(error) => Err(model_runtime_error(error)),
-        }
-    };
-    let bundle = ensure(preset.spec())?;
-    let tokenizer = ensure(UdModelPreset::tokenizer_spec())?;
+    let bundle = resolve_local_bundle(&store, &preset.spec(), source.auto_download)?;
+    let tokenizer = resolve_local_bundle(
+        &store,
+        &UdModelPreset::tokenizer_spec(),
+        source.auto_download,
+    )?;
     let model = Arc::new(UdModel::from_bundles(preset, &bundle, &tokenizer)?);
     if let Ok(mut cache) = cache.lock() {
         cache.insert(key, Arc::clone(&model));
@@ -2034,20 +2035,33 @@ fn cached_ud_model(source: &UdModelSource) -> Result<std::sync::Arc<UdModel>> {
 
 #[cfg(all(feature = "candle", feature = "model-bundles"))]
 fn ensure_local_entity_bundle(options: &EntityRecognitionOptions) -> Result<ModelBundle> {
-    let spec = options.preset.spec();
-    let store = local_model_bundle_store(options);
-    let revision = spec.revision_value().unwrap_or("main").to_string();
-    if let Ok(bundle) = store.load(&spec.name, &revision) {
-        return Ok(bundle);
-    }
-    if !options.auto_download {
-        return store
-            .load(&spec.name, &revision)
-            .map_err(model_runtime_error);
-    }
+    resolve_local_bundle(
+        &local_model_bundle_store(options),
+        &options.preset.spec(),
+        options.auto_download,
+    )
+}
 
-    let store = local_model_bundle_store(options);
-    store.download(&spec).map_err(model_runtime_error)
+// Only the local manifest lookup can establish that a bundle is absent.
+// Keep decoding, permission and download failures distinct.
+#[cfg(all(feature = "candle", feature = "model-bundles"))]
+fn resolve_local_bundle(
+    store: &ModelBundleStore,
+    spec: &model_runtime::HuggingFaceModelSpec,
+    auto_download: bool,
+) -> Result<ModelBundle> {
+    let revision = spec.revision_value().unwrap_or("main");
+    match store.load(&spec.name, revision) {
+        Ok(bundle) => Ok(bundle),
+        Err(_) if auto_download => store.download(spec).map_err(model_runtime_error),
+        Err(model_runtime::ModelRuntimeError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(DetectError::ModelRequired {
+                capability: spec.name.clone(),
+                hint: format!("install the `{}` model bundle at revision `{revision}` in the configured bundle directory", spec.name),
+            })
+        }
+        Err(error) => Err(model_runtime_error(error)),
+    }
 }
 
 #[cfg(all(feature = "candle", feature = "model-bundles"))]
