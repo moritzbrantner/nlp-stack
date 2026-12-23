@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { createSemanticMapResultTabs, SemanticMapPanel } from "./SemanticMapPanels";
-import type { SurfaceResponse } from "./types";
+import type { SurfaceResponse } from "@moritzbrantner/analysis-workbench";
 
 const semanticResponse: SurfaceResponse = {
   operation: "analysis.semantic-map",

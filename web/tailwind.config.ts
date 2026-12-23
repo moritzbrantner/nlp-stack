@@ -4,6 +4,7 @@ const config = {
   content: [
     "./app/**/*.{ts,tsx}",
     "../packages/nlp-app-ui/src/**/*.{ts,tsx}",
+    "../packages/nlp-app-ui/node_modules/@moritzbrantner/analysis-workbench/dist/**/*.js",
   ],
   theme: {
     extend: {

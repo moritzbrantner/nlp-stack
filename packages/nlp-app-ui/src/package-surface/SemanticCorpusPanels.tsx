@@ -1,6 +1,6 @@
-import { Badge, EmptyState } from "../shared/primitives";
+import { Badge, EmptyState } from "@moritzbrantner/analysis-workbench/primitives";
 import { SemanticMapPanel } from "./SemanticMapPanels";
-import type { ResultTabDefinition, SurfaceResponse } from "./types";
+import type { ResultTabDefinition, SurfaceResponse } from "@moritzbrantner/analysis-workbench";
 
 interface TermFrequency {
   term: string;

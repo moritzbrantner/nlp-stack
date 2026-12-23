@@ -80,6 +80,7 @@ FORBIDDEN_NLP_EDGES = {
 WILDCARD_EXCEPTIONS = {"moenarch-text-lexical": {"moenarch-text-core"}}
 ADAPTER_SUFFIXES = ("-cli", "-server", "-wasm")
 REGISTRY_PACKAGE = "moenarch-nlp-package-registry"
+WORKBENCH = "@moritzbrantner/analysis-workbench"
 
 
 def immutable_git_source(source: str) -> bool:
@@ -392,8 +393,11 @@ def validate(
         if name.endswith("-app"):
             if dependencies.get("@moritzbrantner/nlp-app-ui") != "workspace:*":
                 errors.append(f"{name}: app must use the focused NLP workbench adapter")
-        if name == "@moritzbrantner/nlp-app-ui" and manifest.get("private") is not True:
-            errors.append("@moritzbrantner/nlp-app-ui: focused adapter must remain private")
+        if name == "@moritzbrantner/nlp-app-ui":
+            if manifest.get("private") is not True:
+                errors.append("@moritzbrantner/nlp-app-ui: focused adapter must remain private")
+            if dependencies.get(WORKBENCH) != "catalog:":
+                errors.append(f"@moritzbrantner/nlp-app-ui: must build on the shared {WORKBENCH}")
 
     return errors
 

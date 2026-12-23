@@ -1,7 +1,7 @@
 {
   "name": "@moritzbrantner/nlp-app-ui",
   "version": "0.1.0",
-  "description": "Private package-surface workbench for nlp-stack apps.",
+  "description": "Result panels for NLP apps on top of the shared analysis workbench.",
   "license": "MIT OR Apache-2.0",
   "private": true,
   "type": "module",
@@ -24,6 +24,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest --run --maxWorkers=2 --maxConcurrency=2 --environment jsdom src/package-surface"
+  },
+  "dependencies": {
+    "@moritzbrantner/analysis-workbench": "catalog:"
   },
   "peerDependencies": {
     "react": ">=19.0.0",
