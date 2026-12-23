@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { createSemanticCorpusResultTabs, SemanticCorpusPanel } from "./SemanticCorpusPanels";
-import type { SurfaceResponse } from "./types";
+import type { SurfaceResponse } from "@moritzbrantner/analysis-workbench";
 
 const corpusResponse: SurfaceResponse = {
   operation: "analysis.semantic-corpus",

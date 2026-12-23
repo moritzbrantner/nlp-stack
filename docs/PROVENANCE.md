@@ -27,13 +27,12 @@ The `text-transcripts` README example is also self-contained in this repository:
 its inline Whisper JSON replaces a monolith-root fixture path that cannot exist
 in an independent checkout or packaged crate.
 
-`packages/nlp-app-ui` is destination-authored from the exact extraction
-commit's `packages/video-analysis-ui/src/package-surface/**` plus the shared
-primitive component seam. Stories and the 29 package-surface behavior tests are
-retained. A minimal local `cn` helper replaces imports from broader video UI
-types. The adapter is private, is not automatically publishable, and does not
-transfer ownership of the broader compatibility UI or any `platform-packages`
-implementation.
+`packages/nlp-app-ui` holds the NLP result panels (semantic corpus and semantic
+map) and re-exports the shared `@moritzbrantner/analysis-workbench`, which
+`platform-packages` owns for all analysis repositories. The workbench is pinned
+to one distribution commit in the `catalog` of the root `package.json`; the copy
+this repository received in the extraction was removed, and its behavior tests
+moved with it. The adapter is private and is not automatically publishable.
 
 The following basic inputs were copied byte-identically:
 

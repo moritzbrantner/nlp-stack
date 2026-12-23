@@ -2,9 +2,14 @@
   "name": "@moritzbrantner/nlp-stack-workspace",
   "private": true,
   "type": "module",
-  "workspaces": [
-    "packages/*"
-  ],
+  "workspaces": {
+    "packages": [
+      "packages/*"
+    ],
+    "catalog": {
+      "@moritzbrantner/analysis-workbench": "github:moritzbrantner/platform-packages#dd88989d4ca4244c6a7a88e73d6590c17aab5ca5"
+    }
+  },
   "scripts": {
     "test": "cargo test --workspace --all-features && bun run nlp-app-ui:test && bun run text-wasm:test:all",
     "lint": "cargo clippy --workspace --all-targets --all-features -- -D warnings && bun run nlp-app-ui:typecheck && bun run text-app:typecheck",

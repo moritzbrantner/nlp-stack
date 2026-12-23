@@ -1,5 +1,5 @@
-import { Badge, EmptyState } from "../shared/primitives";
-import type { ResultTabDefinition, SurfaceResponse } from "./types";
+import { Badge, EmptyState } from "@moritzbrantner/analysis-workbench/primitives";
+import type { ResultTabDefinition, SurfaceResponse } from "@moritzbrantner/analysis-workbench";
 
 interface TimelinePoint {
   unitId: string;
