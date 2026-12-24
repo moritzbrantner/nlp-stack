@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{TextClassificationRuntime, TextClassificationTask};
 
+/// Default model for classification and sentiment.
+pub(crate) const DEFAULT_SEQUENCE_MODEL: &str = "distilbert-sst2";
+/// Default model for zero-shot classification.
+pub(crate) const DEFAULT_ZERO_SHOT_MODEL: &str = "xenova-bart-large-mnli-onnx";
+
 /// Model metadata for UI and CLI discovery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,7 +41,7 @@ pub struct TextClassificationModelMetadata {
 pub fn model_catalog(task: Option<TextClassificationTask>) -> Vec<TextClassificationModelMetadata> {
     let models = vec![
         metadata(
-            "distilbert-sst2",
+            DEFAULT_SEQUENCE_MODEL,
             "distilbert-base-uncased-finetuned-sst-2-english",
             TextClassificationTask::TextClassification,
             TextClassificationRuntime::Candle,
@@ -45,7 +50,7 @@ pub fn model_catalog(task: Option<TextClassificationTask>) -> Vec<TextClassifica
             Some("Local Candle default for text classification when built with local-models."),
         ),
         metadata(
-            "distilbert-sst2",
+            DEFAULT_SEQUENCE_MODEL,
             "distilbert-base-uncased-finetuned-sst-2-english",
             TextClassificationTask::Sentiment,
             TextClassificationRuntime::Candle,
@@ -54,7 +59,7 @@ pub fn model_catalog(task: Option<TextClassificationTask>) -> Vec<TextClassifica
             Some("Local Candle default for sentiment when built with local-models."),
         ),
         metadata(
-            "xenova-bart-large-mnli-onnx",
+            DEFAULT_ZERO_SHOT_MODEL,
             "Xenova/bart-large-mnli",
             TextClassificationTask::ZeroShotClassification,
             TextClassificationRuntime::Onnx,

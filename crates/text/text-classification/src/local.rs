@@ -6,16 +6,20 @@ use std::path::PathBuf;
 
 use text_core::{DetectError, Result};
 
-#[cfg(feature = "onnx")]
-use crate::predictions::normalize_prediction_scores;
 #[cfg(feature = "candle")]
-use crate::predictions::{class_predictions_from_raw, score_for_label};
+use crate::catalog::DEFAULT_SEQUENCE_MODEL;
+#[cfg(feature = "onnx")]
+use crate::catalog::DEFAULT_ZERO_SHOT_MODEL;
+#[cfg(feature = "onnx")]
+use crate::predictions::zero_shot_predictions;
+#[cfg(feature = "candle")]
+use crate::predictions::{class_predictions_from_raw, sentiment_response, SentimentLabels};
 #[cfg(any(feature = "candle", feature = "onnx"))]
 use crate::TextClassificationRuntime;
 #[cfg(feature = "candle")]
 use crate::{CandleSequenceClassifier, SequenceClassifier};
 #[cfg(feature = "onnx")]
-use crate::{OnnxZeroShotClassifier, PairSequenceClassifier, TextClassPrediction};
+use crate::{OnnxZeroShotClassifier, PairSequenceClassifier};
 use crate::{
     SentimentRequest, SentimentResponse, TextClassificationExecutionContext,
     TextClassificationRequest, TextClassificationResponse, ZeroShotClassificationRequest,
@@ -28,7 +32,7 @@ pub(crate) fn run_local_classification(
 ) -> Result<TextClassificationResponse> {
     #[cfg(feature = "candle")]
     {
-        let model_id = local_model_id(request.model.model_id.as_deref(), "distilbert-sst2");
+        let model_id = local_model_id(request.model.model_id.as_deref(), DEFAULT_SEQUENCE_MODEL);
         let mut classifier = local_sequence_classifier(
             &local_bundle_options(context),
             &model_id,
@@ -60,7 +64,7 @@ pub(crate) fn run_local_sentiment(
 ) -> Result<SentimentResponse> {
     #[cfg(feature = "candle")]
     {
-        let model_id = local_model_id(request.model.model_id.as_deref(), "distilbert-sst2");
+        let model_id = local_model_id(request.model.model_id.as_deref(), DEFAULT_SEQUENCE_MODEL);
         let mut classifier = local_sequence_classifier(
             &local_bundle_options(context),
             &model_id,
@@ -72,24 +76,13 @@ pub(crate) fn run_local_sentiment(
             .collect::<Vec<_>>();
         let predictions =
             class_predictions_from_raw(classifier.classify_text(&request.text, &labels)?, 2);
-        let label = predictions
-            .first()
-            .map(|prediction| prediction.label.clone())
-            .unwrap_or_else(|| "neutral".to_string());
-        let positive_score = score_for_label(&predictions, &["positive", "label_1"]);
-        let negative_score = score_for_label(&predictions, &["negative", "label_0"]);
-        Ok(SentimentResponse {
-            accepted: true,
-            operation: "sentiment".to_string(),
-            text: request.text.clone(),
+        Ok(sentiment_response(
+            request.text.clone(),
             model_id,
-            runtime: TextClassificationRuntime::Candle,
-            label,
-            positive_score,
-            negative_score,
-            compound: positive_score - negative_score,
+            TextClassificationRuntime::Candle,
             predictions,
-        })
+            SentimentLabels::TWO_CLASS,
+        ))
     }
     #[cfg(not(feature = "candle"))]
     {
@@ -105,27 +98,13 @@ pub(crate) fn run_local_zero_shot(
 ) -> Result<ZeroShotClassificationResponse> {
     #[cfg(feature = "onnx")]
     {
-        let model_id = local_model_id(
-            request.model.model_id.as_deref(),
-            "xenova-bart-large-mnli-onnx",
-        );
+        let model_id = local_model_id(request.model.model_id.as_deref(), DEFAULT_ZERO_SHOT_MODEL);
         let classifier = local_zero_shot_classifier(&local_bundle_options(context), &model_id)?;
         let raw = classifier
             .lock()
             .map_err(|_| DetectError::Source("zero-shot classifier lock poisoned".to_string()))?
             .classify_pairs(&request.text, &hypotheses)?;
-        let mut predictions = raw
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, prediction)| {
-                Some(TextClassPrediction {
-                    label: request.labels.get(index)?.clone(),
-                    score: prediction.score.unwrap_or(0.0),
-                })
-            })
-            .collect::<Vec<_>>();
-        predictions.sort_by(|left, right| right.score.total_cmp(&left.score));
-        normalize_prediction_scores(&mut predictions);
+        let predictions = zero_shot_predictions(raw, &request.labels);
         Ok(ZeroShotClassificationResponse {
             accepted: true,
             operation: "zero-shot".to_string(),

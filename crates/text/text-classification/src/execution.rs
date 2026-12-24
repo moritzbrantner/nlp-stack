@@ -3,13 +3,15 @@
 
 use text_core::{DetectError, Result};
 
+use crate::catalog::{DEFAULT_SEQUENCE_MODEL, DEFAULT_ZERO_SHOT_MODEL};
 use crate::local::{run_local_classification, run_local_sentiment, run_local_zero_shot};
 use crate::predictions::{
-    class_predictions_from_raw, normalize_prediction_scores, normalize_predictions, score_for_label,
+    class_predictions_from_raw, normalize_predictions, sentiment_response, zero_shot_predictions,
+    SentimentLabels,
 };
 use crate::{
-    PairSequenceClassifier, SentimentRequest, SentimentResponse, SequenceClassifier,
-    TextClassPrediction, TextClassificationRequest, TextClassificationResponse,
+    ModelSelection, PairSequenceClassifier, SentimentRequest, SentimentResponse,
+    SequenceClassifier, TextClassificationRequest, TextClassificationResponse,
     TextClassificationRuntime, ZeroShotClassificationRequest, ZeroShotClassificationResponse,
 };
 
@@ -79,11 +81,7 @@ pub fn classify_text_with_context(
     if !request.imported_predictions.is_empty() {
         return classify_text(request);
     }
-    let model_id = request
-        .model
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "distilbert-sst2".to_string());
+    let model_id = selected_model(&request.model, DEFAULT_SEQUENCE_MODEL);
     if let Some(classifier) = context.classifier.as_deref_mut() {
         let runtime = classifier.runtime();
         let raw = classifier.classify_text(&request.text, &request.labels)?;
@@ -113,11 +111,7 @@ pub fn analyze_sentiment_with_context(
     if !request.imported_predictions.is_empty() {
         return analyze_sentiment(request);
     }
-    let model_id = request
-        .model
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "distilbert-sst2".to_string());
+    let model_id = selected_model(&request.model, DEFAULT_SEQUENCE_MODEL);
     if let Some(classifier) = context.classifier.as_deref_mut() {
         let labels = ["negative", "neutral", "positive"]
             .into_iter()
@@ -128,24 +122,13 @@ pub fn analyze_sentiment_with_context(
             classifier.classify_text(&request.text, &labels)?,
             labels.len(),
         );
-        let label = predictions
-            .first()
-            .map(|prediction| prediction.label.clone())
-            .unwrap_or_else(|| "neutral".to_string());
-        let positive_score = score_for_label(&predictions, &["positive", "label_2"]);
-        let negative_score = score_for_label(&predictions, &["negative", "label_0"]);
-        return Ok(SentimentResponse {
-            accepted: true,
-            operation: "sentiment".to_string(),
-            text: request.text,
+        return Ok(sentiment_response(
+            request.text,
             model_id,
             runtime,
-            label,
-            positive_score,
-            negative_score,
-            compound: positive_score - negative_score,
             predictions,
-        });
+            SentimentLabels::THREE_CLASS,
+        ));
     }
     if context.runs_local_models() {
         return run_local_sentiment(&request, context);
@@ -167,31 +150,14 @@ pub fn zero_shot_classify_with_context(
     if !request.imported_predictions.is_empty() {
         return zero_shot_classify(request);
     }
-    let model_id = request
-        .model
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "xenova-bart-large-mnli-onnx".to_string());
-    let hypotheses = request
-        .labels
-        .iter()
-        .map(|label| request.hypothesis_template.replace("{}", label))
-        .collect::<Vec<_>>();
+    let model_id = selected_model(&request.model, DEFAULT_ZERO_SHOT_MODEL);
+    let hypotheses = hypotheses(&request);
     if let Some(pair_classifier) = context.pair_classifier.as_deref_mut() {
         let runtime = pair_classifier.runtime();
-        let mut predictions = pair_classifier
-            .classify_pairs(&request.text, &hypotheses)?
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, prediction)| {
-                Some(TextClassPrediction {
-                    label: request.labels.get(index)?.clone(),
-                    score: prediction.score.unwrap_or(0.0),
-                })
-            })
-            .collect::<Vec<_>>();
-        predictions.sort_by(|left, right| right.score.total_cmp(&left.score));
-        normalize_prediction_scores(&mut predictions);
+        let predictions = zero_shot_predictions(
+            pair_classifier.classify_pairs(&request.text, &hypotheses)?,
+            &request.labels,
+        );
         return Ok(ZeroShotClassificationResponse {
             accepted: true,
             operation: "zero-shot".to_string(),
@@ -212,11 +178,7 @@ pub fn zero_shot_classify_with_context(
 /// [`classify_text_with_context`].
 pub fn classify_text(request: TextClassificationRequest) -> Result<TextClassificationResponse> {
     ensure_non_empty(&request.text, "text")?;
-    let model_id = request
-        .model
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "distilbert-sst2".to_string());
+    let model_id = selected_model(&request.model, DEFAULT_SEQUENCE_MODEL);
 
     if !request.imported_predictions.is_empty() {
         return Ok(TextClassificationResponse {
@@ -229,7 +191,6 @@ pub fn classify_text(request: TextClassificationRequest) -> Result<TextClassific
         });
     }
 
-    let _ = model_id;
     missing_model("text classification requires a local model or imported predictions")
 }
 
@@ -237,35 +198,19 @@ pub fn classify_text(request: TextClassificationRequest) -> Result<TextClassific
 /// [`analyze_sentiment_with_context`].
 pub fn analyze_sentiment(request: SentimentRequest) -> Result<SentimentResponse> {
     ensure_non_empty(&request.text, "text")?;
-    let model_id = request
-        .model
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "distilbert-sst2".to_string());
+    let model_id = selected_model(&request.model, DEFAULT_SEQUENCE_MODEL);
 
     if !request.imported_predictions.is_empty() {
         let predictions = normalize_predictions(request.imported_predictions, 3);
-        let label = predictions
-            .first()
-            .map(|prediction| prediction.label.clone())
-            .unwrap_or_else(|| "neutral".to_string());
-        let positive_score = score_for_label(&predictions, &["positive", "label_2"]);
-        let negative_score = score_for_label(&predictions, &["negative", "label_0"]);
-        return Ok(SentimentResponse {
-            accepted: true,
-            operation: "sentiment".to_string(),
-            text: request.text,
+        return Ok(sentiment_response(
+            request.text,
             model_id,
-            runtime: TextClassificationRuntime::ImportedPredictions,
-            label,
-            positive_score,
-            negative_score,
-            compound: positive_score - negative_score,
+            TextClassificationRuntime::ImportedPredictions,
             predictions,
-        });
+            SentimentLabels::THREE_CLASS,
+        ));
     }
 
-    let _ = model_id;
     missing_model("sentiment requires a local model or imported predictions")
 }
 
@@ -280,16 +225,8 @@ pub fn zero_shot_classify(
             "zero-shot request must include at least one label".to_string(),
         ));
     }
-    let model_id = request
-        .model
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "xenova-bart-large-mnli-onnx".to_string());
-    let hypotheses = request
-        .labels
-        .iter()
-        .map(|label| request.hypothesis_template.replace("{}", label))
-        .collect::<Vec<_>>();
+    let model_id = selected_model(&request.model, DEFAULT_ZERO_SHOT_MODEL);
+    let hypotheses = hypotheses(&request);
 
     if !request.imported_predictions.is_empty() {
         return Ok(ZeroShotClassificationResponse {
@@ -303,8 +240,22 @@ pub fn zero_shot_classify(
         });
     }
 
-    let _ = (model_id, hypotheses);
     missing_model("zero-shot classification requires a local model or imported predictions")
+}
+
+fn selected_model(selection: &ModelSelection, default_model: &str) -> String {
+    selection
+        .model_id
+        .clone()
+        .unwrap_or_else(|| default_model.to_string())
+}
+
+fn hypotheses(request: &ZeroShotClassificationRequest) -> Vec<String> {
+    request
+        .labels
+        .iter()
+        .map(|label| request.hypothesis_template.replace("{}", label))
+        .collect()
 }
 
 fn ensure_non_empty(value: &str, name: &str) -> Result<()> {
@@ -327,7 +278,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    use crate::{FallbackPolicy, ImportedPrediction, ModelSelection, RawPrediction};
+    use crate::{FallbackPolicy, ImportedPrediction, RawPrediction};
 
     struct FakeClassifier;
 
