@@ -8,9 +8,6 @@ import {
   type FormEvent,
 } from "react";
 
-import type {
-  SurfaceResponse,
-} from "../../packages/nlp-app-ui/dist/package-surface/index.js";
 import {
   browserTextFileAccept,
   ingestBrowserFile,
@@ -26,8 +23,7 @@ import {
 } from "./corpus-baseline";
 
 import { loadAnalysisRuntime, type AnalysisRuntime } from "./analysis-runtime";
-
-type JsonRecord = Record<string, unknown>;
+import { documentId, surfaceResult } from "./report-values";
 
 
 export function CorpusBaselineStudio() {
@@ -392,18 +388,4 @@ function semanticCorpusOptions(totalTextCharacters: number): SemanticCorpusBasel
     neighborThreshold: 0.25,
     clusterThreshold: 0.6,
   };
-}
-
-function surfaceResult(response: SurfaceResponse): JsonRecord {
-  const value = asRecord(response.value);
-  const nested = asRecord(value?.result);
-  return nested ?? value ?? {};
-}
-
-function asRecord(value: unknown): JsonRecord | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as JsonRecord : null;
-}
-
-function documentId(sourceLabel: string): string {
-  return sourceLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 64) || "browser-text";
 }

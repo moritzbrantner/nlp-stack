@@ -1,7 +1,7 @@
 // Per-sentence operation rows for the Sentences view: the Rust routing record
 // (`linguistic.sentences`) plus the browser NER model's per-sentence report.
 
-type JsonRecord = Record<string, unknown>;
+import { asRecord, asRecordArray, type JsonRecord } from "./report-values";
 
 export type OperationStatus = "supported" | "partial" | "unsupported" | "unknown" | "rust-only";
 
@@ -138,21 +138,13 @@ export function languageName(language: string | null): string {
   return `${languageNames[language] ?? language} (${language})`;
 }
 
-function record(value: unknown): JsonRecord | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
-}
-
-function records(value: unknown): JsonRecord[] {
-  return Array.isArray(value) ? value.map(record).filter((item): item is JsonRecord => item !== null) : [];
-}
-
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
 function detectionSummary(detection: JsonRecord | null, pinned: boolean): string {
   if (pinned) return "language given by the caller";
-  const candidates = records(detection?.candidates)
+  const candidates = asRecordArray(detection?.candidates)
     .map((candidate) => `${text(candidate.language) ?? "?"} ${Number(candidate.confidence ?? 0).toFixed(2)}`)
     .join(", ");
   switch (text(detection?.decision)) {
@@ -163,7 +155,7 @@ function detectionSummary(detection: JsonRecord | null, pinned: boolean): string
     case "tooShort":
       return "too few words to decide a language";
     case "unsupportedScript":
-      return text(records(detection?.candidates)[0]?.reason) ?? "script not covered by the detector";
+      return text(asRecordArray(detection?.candidates)[0]?.reason) ?? "script not covered by the detector";
     default:
       return "no detection record";
   }
@@ -216,8 +208,8 @@ function rustRow(label: string, operation: string, language: string | null, repo
 }
 
 function passage(value: unknown): PassageView | null {
-  const item = record(value);
-  const span = record(item?.span);
+  const item = asRecord(value);
+  const span = asRecord(item?.span);
   if (!item || !span) return null;
   return { text: text(item.text) ?? "", byteStart: Number(span.byte_start ?? 0), byteEnd: Number(span.byte_end ?? 0) };
 }
@@ -244,11 +236,11 @@ function reportingNode(item: JsonRecord, byId: Map<number, JsonRecord>, depth = 
 
 /** The Rust reporting evidence (`linguistic.reporting`) for one linguistic sentence. */
 function reportingView(reporting: JsonRecord | null, sentenceIndex: number | null): ReportingView {
-  const report = records(reporting?.sentences).find((item) => Number(item.sentenceIndex) === sentenceIndex) ?? null;
+  const report = asRecordArray(reporting?.sentences).find((item) => Number(item.sentenceIndex) === sentenceIndex) ?? null;
   if (!report) {
     return { status: "unknown", producer: null, detail: "no reporting evidence for this sentence", roots: [] };
   }
-  const constructions = records(reporting?.constructions).filter((item) => Number(item.sentenceIndex) === sentenceIndex);
+  const constructions = asRecordArray(reporting?.constructions).filter((item) => Number(item.sentenceIndex) === sentenceIndex);
   const byId = new Map(constructions.map((item) => [Number(item.id), item]));
   const roots = constructions
     .filter((item) => item.parent === null || item.parent === undefined)
@@ -263,7 +255,7 @@ function supportStatus(value: unknown): OperationStatus {
 
 function reportingRef(id: unknown, reporting: JsonRecord | null): ReportingRef | null {
   if (id === null || id === undefined) return null;
-  const construction = records(reporting?.constructions).find((item) => Number(item.id) === Number(id));
+  const construction = asRecordArray(reporting?.constructions).find((item) => Number(item.id) === Number(id));
   if (!construction) return null;
   const source = passage(construction.source)?.text ?? "no stated source";
   return { id: Number(id), label: `${source} — ${passage(construction.cue)?.text ?? ""}` };
@@ -296,11 +288,11 @@ function scopeNode(item: JsonRecord, byId: Map<number, JsonRecord>, reporting: J
 
 /** The Rust scope evidence (`linguistic.scope`) for one linguistic sentence. */
 function scopeView(scope: JsonRecord | null, reporting: JsonRecord | null, sentenceIndex: number | null): ScopeView {
-  const report = records(scope?.sentences).find((item) => Number(item.sentenceIndex) === sentenceIndex) ?? null;
+  const report = asRecordArray(scope?.sentences).find((item) => Number(item.sentenceIndex) === sentenceIndex) ?? null;
   if (!report) {
     return { status: "unknown", producer: null, detail: "no scope evidence for this sentence", roots: [] };
   }
-  const operators = records(scope?.operators).filter((item) => Number(item.sentenceIndex) === sentenceIndex);
+  const operators = asRecordArray(scope?.operators).filter((item) => Number(item.sentenceIndex) === sentenceIndex);
   const byId = new Map(operators.map((item) => [Number(item.id), item]));
   const roots = operators
     .filter((item) => item.parent === null || item.parent === undefined)
@@ -311,10 +303,10 @@ function scopeView(scope: JsonRecord | null, reporting: JsonRecord | null, sente
 /** One view per core sentence, in source order. */
 function syntaxView(sentence: JsonRecord | null): SyntaxView | null {
   if (!sentence) return null;
-  const provenance = record(sentence.provenance);
-  const tokens = records(sentence.tokens);
-  const words = records(sentence.words);
-  const models = records(provenance?.models);
+  const provenance = asRecord(sentence.provenance);
+  const tokens = asRecordArray(sentence.tokens);
+  const words = asRecordArray(sentence.words);
+  const models = asRecordArray(provenance?.models);
   const depparse = models.find((model) => model.stage === "depparse") ?? models[0] ?? null;
   const language = text(sentence.language) ?? "?";
   const producer = `${text(provenance?.backend) ?? "backend"} ${text(provenance?.backendVersion) ?? "?"}`;
@@ -328,7 +320,7 @@ function syntaxView(sentence: JsonRecord | null): SyntaxView | null {
     models: modelLabel,
     words: words.map((word, index) => {
       const token = tokens[Number(word.token)] ?? null;
-      const feats = Object.entries(record(word.feats) ?? {})
+      const feats = Object.entries(asRecord(word.feats) ?? {})
         .map(([name, value]) => `${name}=${String(value)}`)
         .join("|");
       const head = typeof word.head === "number" ? words[word.head] ?? null : null;
@@ -347,20 +339,20 @@ function syntaxView(sentence: JsonRecord | null): SyntaxView | null {
 }
 
 export function sentenceViews(documentReport: JsonRecord | null): SentenceView[] {
-  const core = record(documentReport?.core);
-  const routing = records(record(documentReport?.linguistic)?.sentences);
-  const reporting = record(record(documentReport?.linguistic)?.reporting);
-  const scope = record(record(documentReport?.linguistic)?.scope);
-  const syntax = records(record(documentReport?.linguistic)?.syntax);
-  const model = record(documentReport?.namedEntityModel);
-  const nerReports = records(model?.sentences);
-  return records(core?.sentences).map((sentence, index) => {
-    const span = record(sentence.span);
+  const core = asRecord(documentReport?.core);
+  const routing = asRecordArray(asRecord(documentReport?.linguistic)?.sentences);
+  const reporting = asRecord(asRecord(documentReport?.linguistic)?.reporting);
+  const scope = asRecord(asRecord(documentReport?.linguistic)?.scope);
+  const syntax = asRecordArray(asRecord(documentReport?.linguistic)?.syntax);
+  const model = asRecord(documentReport?.namedEntityModel);
+  const nerReports = asRecordArray(model?.sentences);
+  return asRecordArray(core?.sentences).map((sentence, index) => {
+    const span = asRecord(sentence.span);
     const byteStart = Number(span?.byte_start ?? 0);
     const byteEnd = Number(span?.byte_end ?? 0);
-    const routed = routing.find((item) => Number(record(item.span)?.byte_start) === byteStart) ?? null;
+    const routed = routing.find((item) => Number(asRecord(item.span)?.byte_start) === byteStart) ?? null;
     const language = text(routed?.language);
-    const operations = records(routed?.operations);
+    const operations = asRecordArray(routed?.operations);
     const ner = nerReports.find((item) => Number(item.sentenceIndex) === index) ?? null;
     const rows = operationLabels.map(([operation, label]) => {
       if (operation === "namedEntities") return browserNerRow(label, language, ner, model);
@@ -373,7 +365,7 @@ export function sentenceViews(documentReport: JsonRecord | null): SentenceView[]
       byteStart,
       byteEnd,
       language,
-      detection: detectionSummary(record(routed?.detection), routed?.languagePinned === true),
+      detection: detectionSummary(asRecord(routed?.detection), routed?.languagePinned === true),
       rows,
       reporting: reportingView(reporting, routed ? Number(routed.sentenceIndex) : null),
       scope: scopeView(scope, reporting, routed ? Number(routed.sentenceIndex) : null),
