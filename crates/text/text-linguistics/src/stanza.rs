@@ -32,7 +32,7 @@ pub const STANZA_PROTOCOL_VERSION: u32 = 1;
 pub const STANZA_VERSION: &str = "1.15.1";
 /// Languages the sidecar's models lock covers.
 pub const STANZA_LANGUAGES: &[&str] = &["en", "de", "es"];
-/// The sidecar's default address.
+/// The sidecar's default address; `sidecars/stanza/serve` listens there.
 pub const STANZA_DEFAULT_ENDPOINT: &str = "http://127.0.0.1:8765";
 const BACKEND: &str = "stanza";
 
@@ -388,8 +388,9 @@ mod client {
     }
 
     impl Default for StanzaSidecar {
+        /// The sidecar at [`STANZA_DEFAULT_ENDPOINT`].
         fn default() -> Self {
-            Self::new("127.0.0.1", 8765)
+            Self::from_url(STANZA_DEFAULT_ENDPOINT).expect("the default endpoint is valid")
         }
     }
 
