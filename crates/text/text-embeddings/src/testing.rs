@@ -13,8 +13,9 @@ use text_lexical::{term_counts, CorpusOptions, TfIdfCorpus};
 use vector_analysis_index::{SearchConfig, VectorRecord, VectorSearchIndex};
 
 use crate::{
-    invalid_argument, validate_stream_id, DenseVector, SemanticMatch, SentenceEmbedder,
-    TextEmbeddingBackend, TextEmbeddingBackendKind, TextEmbeddingConfig, TextEmbeddingMetadata,
+    invalid_argument, search_index::validate_stream_id, DenseVector, SemanticMatch,
+    SentenceEmbedder, TextEmbeddingBackend, TextEmbeddingBackendKind, TextEmbeddingConfig,
+    TextEmbeddingMetadata,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -310,4 +311,180 @@ fn stable_hash(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use text_core::DetectError;
+
+    #[test]
+    fn validates_embedding_configuration_and_input() {
+        assert!(HashedFixtureEmbedder::new(
+            TextEmbeddingConfig {
+                dimensions: 0,
+                use_idf: false,
+            },
+            CorpusOptions::default(),
+        )
+        .is_err());
+
+        let embedder = HashedFixtureEmbedder::new(
+            TextEmbeddingConfig {
+                dimensions: 8,
+                use_idf: false,
+            },
+            CorpusOptions::default(),
+        )
+        .unwrap();
+
+        assert_eq!(embedder.embed_text("rust rust").unwrap().dimensions(), 8);
+        assert!(embedder.embed_text("... !!!").is_err());
+    }
+
+    #[test]
+    fn searches_semantic_index() {
+        let mut index = HashedFixtureTextIndex::new(HashedFixtureEmbedder::default());
+        index
+            .add_document("rust", "rust cargo crates ownership")
+            .unwrap();
+        index
+            .add_document("fruit", "oranges bananas apples")
+            .unwrap();
+
+        let results = index.search("cargo package", 1).unwrap();
+        assert_eq!(results[0].id, "rust");
+    }
+
+    #[test]
+    fn rejects_duplicate_documents_before_vector_insert() {
+        let mut index = HashedFixtureTextIndex::new(HashedFixtureEmbedder::default());
+        index.add_document("rust", "rust cargo crates").unwrap();
+
+        assert!(index.add_document("rust", "new text").is_err());
+        assert_eq!(index.corpus().len(), 1);
+        assert_eq!(index.search("cargo", 1).unwrap()[0].id, "rust");
+    }
+
+    #[test]
+    fn idf_weighted_index_rebuilds_vectors_after_insert() {
+        let embedder = HashedFixtureEmbedder::new(
+            TextEmbeddingConfig {
+                dimensions: 64,
+                use_idf: true,
+            },
+            CorpusOptions::default(),
+        )
+        .unwrap();
+        let mut index = HashedFixtureTextIndex::new(embedder);
+        index.add_document("rust", "rust cargo crates").unwrap();
+        index.add_document("fruit", "orange banana apple").unwrap();
+
+        let results = index.search("cargo", 2).unwrap();
+        assert_eq!(results[0].id, "rust");
+    }
+
+    #[test]
+    fn idf_weighted_batch_ingestion_rebuilds_vectors_once_after_corpus_update() {
+        let embedder = HashedFixtureEmbedder::new(
+            TextEmbeddingConfig {
+                dimensions: 64,
+                use_idf: true,
+            },
+            CorpusOptions::default(),
+        )
+        .unwrap();
+        let documents = [
+            TextDocument::new("rust", "rust cargo crates"),
+            TextDocument::new("fruit", "orange banana apple"),
+            TextDocument::new("search", "semantic retrieval search"),
+        ];
+
+        let index = HashedFixtureTextIndex::from_documents(embedder, documents).unwrap();
+
+        assert_eq!(index.corpus().len(), 3);
+        assert_eq!(index.vectors.records().len(), 3);
+        assert_eq!(index.search("cargo", 1).unwrap()[0].id, "rust");
+    }
+
+    #[test]
+    fn semantic_index_adds_text_segments_with_generated_ids() {
+        let mut index = HashedFixtureTextIndex::new(HashedFixtureEmbedder::default());
+        let first = TextSegment {
+            segment_index: 0,
+            timestamp: None,
+            text: "rust cargo crates",
+            language: Some("en"),
+            is_final: true,
+        };
+        let second = TextSegment {
+            segment_index: 1,
+            timestamp: None,
+            text: "banana citrus apple",
+            language: Some("en"),
+            is_final: true,
+        };
+        index.add_text_segment("subs", &first).unwrap();
+        index.add_text_segment("subs", &second).unwrap();
+
+        assert_eq!(index.corpus().documents()[0].id, "subs:0");
+        assert_eq!(index.corpus().documents()[1].id, "subs:1");
+        assert_eq!(index.search("cargo", 1).unwrap()[0].id, "subs:0");
+        assert!(matches!(
+            index.add_text_segment("", &first),
+            Err(DetectError::InvalidArgument(message)) if message == "stream id must not be empty"
+        ));
+    }
+
+    #[test]
+    fn stream_segment_document_constructor_matches_corpus_and_semantic_ids() {
+        let segment = TextSegment {
+            segment_index: 9,
+            timestamp: None,
+            text: "rust cargo segment",
+            language: Some("en"),
+            is_final: true,
+        };
+        let document = TextDocument::from_stream_segment("subs", &segment);
+        let mut corpus = TfIdfCorpus::default();
+        corpus.add_text_segment("subs", &segment).unwrap();
+        let mut semantic = HashedFixtureTextIndex::new(HashedFixtureEmbedder::default());
+        semantic.add_text_segment("subs", &segment).unwrap();
+
+        assert_eq!(document.id, "subs:9");
+        assert_eq!(corpus.documents()[0].id, document.id);
+        assert_eq!(semantic.corpus().documents()[0].id, document.id);
+    }
+
+    #[test]
+    fn hashed_embedder_implements_embedding_backend() {
+        fn embed_with_trait(backend: &dyn TextEmbeddingBackend, text: &str) -> Result<DenseVector> {
+            backend.embed_text(text)
+        }
+
+        let embedder = HashedFixtureEmbedder::default();
+        let direct = embedder.embed_text("rust cargo").unwrap();
+        let via_trait = embed_with_trait(&embedder, "rust cargo").unwrap();
+        assert_eq!(direct, via_trait);
+    }
+
+    #[test]
+    fn hashed_embedder_can_emit_sparse_vectors() {
+        let embedder = HashedFixtureEmbedder::default();
+        let sparse = embedder
+            .embed_text_sparse("rust cargo crates", None)
+            .unwrap();
+        assert_eq!(sparse.dimensions(), embedder.config.dimensions);
+        assert!(sparse.nnz() > 0);
+    }
+
+    #[test]
+    fn hashed_embedder_is_stable_and_normalized() {
+        let embedder = HashedFixtureEmbedder::default();
+        let left = embedder.embed_text("rust cargo crates").unwrap();
+        let right = embedder.embed_text("rust cargo crates").unwrap();
+
+        assert_eq!(left, right);
+        assert!((vector_analysis_core::l2_norm(left.as_slice()).unwrap() - 1.0).abs() < 1.0e-6);
+    }
 }
