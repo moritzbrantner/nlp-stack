@@ -7,8 +7,8 @@ use media_core::{DetectError, Result};
 
 #[cfg(feature = "local-onnx")]
 use crate::{
-    execution::span_from_attributes, AnswerPrediction, OnnxQuestionAnswerer,
-    QuestionAnsweringBackend, QuestionAnsweringDecodeOptions, QuestionAnsweringRuntime,
+    execution::ranked_answers, OnnxQuestionAnswerer, QuestionAnsweringBackend,
+    QuestionAnsweringDecodeOptions, QuestionAnsweringRuntime,
 };
 use crate::{
     QuestionAnsweringExecutionContext, QuestionAnsweringRequest, QuestionAnsweringResponse,
@@ -47,20 +47,10 @@ pub(crate) fn run_local_qa(
             top_k: request.top_k.max(1),
             min_score: None,
         });
-        let mut answers = qa
-            .answer(&request.question, &request.context)?
-            .into_iter()
-            .filter_map(|prediction| {
-                let answer = prediction.text?;
-                Some(AnswerPrediction {
-                    answer,
-                    score: prediction.score.unwrap_or(0.0),
-                    span: span_from_attributes(&prediction.attributes),
-                })
-            })
-            .collect::<Vec<_>>();
-        answers.sort_by(|left, right| right.score.total_cmp(&left.score));
-        answers.truncate(request.top_k.max(1));
+        let answers = ranked_answers(
+            qa.answer(&request.question, &request.context)?,
+            request.top_k,
+        );
         Ok(QuestionAnsweringResponse {
             accepted: true,
             operation: "question-answer".to_string(),

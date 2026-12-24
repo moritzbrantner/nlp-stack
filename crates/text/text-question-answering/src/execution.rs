@@ -7,9 +7,9 @@ use media_core::{DetectError, Result};
 
 use crate::local::run_local_qa;
 use crate::{
-    AnswerPrediction, QuestionAnsweringBackend, QuestionAnsweringBatchItem,
+    AnswerPrediction, ModelSelection, QuestionAnsweringBackend, QuestionAnsweringBatchItem,
     QuestionAnsweringBatchRequest, QuestionAnsweringBatchResponse, QuestionAnsweringRequest,
-    QuestionAnsweringResponse, QuestionAnsweringRuntime, TextSpanRef,
+    QuestionAnsweringResponse, QuestionAnsweringRuntime, RawPrediction, TextSpanRef,
 };
 
 /// Execution configuration for QA: a caller-supplied backend and the local model bundle
@@ -59,27 +59,13 @@ pub fn answer_question_with_context(
     if !request.imported_predictions.is_empty() {
         return answer_question(request);
     }
-    let model_id = request
-        .model
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "roberta-base-squad2".to_string());
+    let model_id = reported_model_id(&request.model);
     if let Some(qa) = context.qa.as_deref_mut() {
         let runtime = qa.runtime();
-        let mut answers = qa
-            .answer(&request.question, &request.context)?
-            .into_iter()
-            .filter_map(|prediction| {
-                let answer = prediction.text?;
-                Some(AnswerPrediction {
-                    answer,
-                    score: prediction.score.unwrap_or(0.0),
-                    span: span_from_attributes(&prediction.attributes),
-                })
-            })
-            .collect::<Vec<_>>();
-        answers.sort_by(|left, right| right.score.total_cmp(&left.score));
-        answers.truncate(request.top_k.max(1));
+        let answers = ranked_answers(
+            qa.answer(&request.question, &request.context)?,
+            request.top_k,
+        );
         return Ok(QuestionAnsweringResponse {
             accepted: true,
             operation: "question-answer".to_string(),
@@ -97,27 +83,19 @@ pub fn answer_question_with_context(
 pub fn answer_question(request: QuestionAnsweringRequest) -> Result<QuestionAnsweringResponse> {
     ensure_non_empty(&request.question, "question")?;
     ensure_non_empty(&request.context, "context")?;
-    let model_id = request
-        .model
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "roberta-base-squad2".to_string());
+    let model_id = reported_model_id(&request.model);
 
     if !request.imported_predictions.is_empty() {
-        let mut answers = request
+        let imported = request
             .imported_predictions
             .into_iter()
-            .filter_map(|prediction| {
-                let answer = prediction.text?;
-                Some(AnswerPrediction {
-                    answer,
-                    score: prediction.score,
-                    span: span_from_attributes(&prediction.attributes),
-                })
-            })
-            .collect::<Vec<_>>();
-        answers.sort_by(|left, right| right.score.total_cmp(&left.score));
-        answers.truncate(request.top_k.max(1));
+            .map(|prediction| RawPrediction {
+                text: prediction.text,
+                score: Some(prediction.score),
+                attributes: prediction.attributes,
+                ..RawPrediction::default()
+            });
+        let answers = ranked_answers(imported, request.top_k);
         return Ok(QuestionAnsweringResponse {
             accepted: true,
             operation: "question-answer".to_string(),
@@ -179,6 +157,15 @@ pub fn answer_question_batch(
     })
 }
 
+/// The model id reported for a caller-supplied backend or imported predictions. The local
+/// model reports its preset, `roberta-base-squad2-onnx`.
+fn reported_model_id(selection: &ModelSelection) -> String {
+    selection
+        .model_id
+        .clone()
+        .unwrap_or_else(|| "roberta-base-squad2".to_string())
+}
+
 pub(crate) fn ensure_non_empty(value: &str, name: &str) -> Result<()> {
     if value.trim().is_empty() {
         return Err(DetectError::InvalidArgument(format!(
@@ -188,7 +175,28 @@ pub(crate) fn ensure_non_empty(value: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn span_from_attributes(attributes: &BTreeMap<String, String>) -> Option<TextSpanRef> {
+/// Answers with a text, best score first, at most `top_k` (at least one).
+pub(crate) fn ranked_answers(
+    predictions: impl IntoIterator<Item = RawPrediction>,
+    top_k: usize,
+) -> Vec<AnswerPrediction> {
+    let mut answers = predictions
+        .into_iter()
+        .filter_map(|prediction| {
+            let answer = prediction.text?;
+            Some(AnswerPrediction {
+                answer,
+                score: prediction.score.unwrap_or(0.0),
+                span: span_from_attributes(&prediction.attributes),
+            })
+        })
+        .collect::<Vec<_>>();
+    answers.sort_by(|left, right| right.score.total_cmp(&left.score));
+    answers.truncate(top_k.max(1));
+    answers
+}
+
+fn span_from_attributes(attributes: &BTreeMap<String, String>) -> Option<TextSpanRef> {
     let byte_start = attributes.get("byte_start")?.parse().ok()?;
     let byte_end = attributes.get("byte_end")?.parse().ok()?;
     let char_start = attributes
@@ -212,9 +220,7 @@ mod tests {
     use super::*;
     #[cfg(feature = "local-onnx")]
     use crate::ModelBundleResolveOptions;
-    use crate::{
-        ImportedAnswerPrediction, ModelSelection, QuestionAnsweringFallbackPolicy, RawPrediction,
-    };
+    use crate::{ImportedAnswerPrediction, QuestionAnsweringFallbackPolicy};
 
     struct FakeQa;
 
