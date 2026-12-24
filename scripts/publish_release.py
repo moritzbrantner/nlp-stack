@@ -1450,14 +1450,21 @@ def main() -> int:
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser()
     parser.add_argument("--check-safeguards", action="store_true")
+    parser.add_argument(
+        "--issue",
+        type=int,
+        help="destination-local release issue whose manifest --check-safeguards audits",
+    )
     args = parser.parse_args()
+    if args.check_safeguards and args.issue is None:
+        parser.error("--check-safeguards requires --issue")
     effects = CommandEffects(root)
     environment = dict(os.environ)
     if args.check_safeguards:
         environment.update(
             {
                 "AGENT_LOOP_REPOSITORY": EXPECTED_REPOSITORY,
-                "AGENT_LOOP_ISSUE": "2",
+                "AGENT_LOOP_ISSUE": str(args.issue),
                 "AGENT_LOOP_HEAD_SHA": effects.head(),
                 FAST_CONTINUATION_ENV: "1",
                 SAFEGUARDS_ONLY_ENV: "1",

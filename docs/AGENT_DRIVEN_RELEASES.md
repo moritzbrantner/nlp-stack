@@ -12,6 +12,16 @@ repository is the destination-local authorization surface for the issue #114
 Cargo wave; only its exact checked TOML manifest may authorize its 52 package
 versions.
 
+Issue #224 is the destination-local authorization surface for NLP wave 2:
+`releases/nlp-wave-2.toml` re-releases the 48 wave 1 crates other than the
+retired `text-model-runtime` family at 0.2.0, with caret `0.2` sibling
+requirements, so the published graph no longer pulls `jobs-core`/`chrono`.
+The wave's source commit carries the version bump and checker contract; a
+manifest-only control commit on top binds it through `source_sha`. Merge that
+pair with a merge commit (not squash or rebase) so both SHAs survive on
+`main`. Audit it at the control head with
+`python3 scripts/publish_release.py --check-safeguards --issue 224`.
+
 The standard mainline verification profile remains the normal full repository
 gate. The wave's safeguards apply only from its immutable control head, not an
 integration commit that also carries later non-wave work.

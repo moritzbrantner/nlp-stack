@@ -11,6 +11,9 @@ from pathlib import Path
 
 from check_release_plan import (
     NLP_WAVE_1_VERSIONS,
+    NLP_WAVE_2,
+    NLP_WAVE_2_PATH,
+    NLP_WAVE_2_VERSIONS,
     validate,
     validate_control_binding,
     validate_release_manifest,
@@ -285,6 +288,47 @@ class CheckedReleaseManifestTests(unittest.TestCase):
         metadata["packages"][0]["version"] = "9.9.9"
         errors = validate(self.plan, self.ownership, metadata)
         self.assertTrue(any("authorized source or wave version" in error for error in errors), errors)
+
+
+WAVE_2_PATH = OWNERSHIP_PATH.parents[2] / NLP_WAVE_2_PATH
+
+
+class NlpWave2ContractTests(unittest.TestCase):
+    def test_wave_2_drops_only_the_retired_model_runtime_family(self) -> None:
+        names = [name for name, _ in NLP_WAVE_2]
+        self.assertEqual(len(names), 48)
+        self.assertEqual(names[0], "moenarch-text-core")
+        self.assertFalse(any("text-model-runtime" in name for name in names))
+        self.assertEqual(set(NLP_WAVE_2_VERSIONS.values()), {"0.2.0"})
+
+    @unittest.skipUnless(WAVE_2_PATH.is_file(), "wave 2 control manifest not yet committed")
+    def test_checked_wave_2_manifest_passes_its_contract(self) -> None:
+        manifest = tomllib.loads(WAVE_2_PATH.read_text(encoding="utf-8"))
+        ownership = load_json(OWNERSHIP_PATH)
+        metadata = cargo_metadata()
+        path = Path(NLP_WAVE_2_PATH)
+        self.assertEqual(
+            validate_release_manifest(manifest, ownership, metadata, path), []
+        )
+
+        wrong_issue = copy.deepcopy(manifest)
+        wrong_issue["issue"] = 2
+        errors = validate_release_manifest(wrong_issue, ownership, metadata, path)
+        self.assertTrue(any("destination issue 224" in error for error in errors), errors)
+
+        exact_pin = copy.deepcopy(metadata)
+        cli = next(
+            package
+            for package in exact_pin["packages"]
+            if package["name"] == "moenarch-text-core-cli"
+        )
+        next(
+            dependency
+            for dependency in cli["dependencies"]
+            if dependency["name"] == "moenarch-text-core"
+        )["req"] = "=0.2.0"
+        errors = validate_release_manifest(manifest, ownership, exact_pin, path)
+        self.assertTrue(any("^0.2" in error for error in errors), errors)
 
 
 if __name__ == "__main__":
