@@ -9,8 +9,7 @@ import {
   type ScopeView,
   type SyntaxView,
 } from "./sentence-operations";
-
-type JsonRecord = Record<string, unknown>;
+import type { JsonRecord } from "./report-values";
 
 const statusLabels: Record<OperationStatus, string> = {
   supported: "Supported",
