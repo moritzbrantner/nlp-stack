@@ -226,7 +226,12 @@ mod tests {
     }"#;
 
     fn bundle(max_length: Option<usize>) -> TokenizerBundle {
-        let dir = std::env::temp_dir().join(format!("text-embeddings-eos-{}", std::process::id()));
+        // One directory per limit: the tests run in parallel and must not rewrite the file
+        // another one is reading.
+        let dir = std::env::temp_dir().join(format!(
+            "text-embeddings-eos-{}-{max_length:?}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tokenizer.json");
         std::fs::write(&path, EOS_TOKENIZER).unwrap();
