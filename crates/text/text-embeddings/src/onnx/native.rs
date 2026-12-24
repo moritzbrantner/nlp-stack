@@ -116,10 +116,11 @@ fn runtime_onnx_error(error: runtime_onnx::OnnxRuntimeError) -> DetectError {
     }
 }
 
+/// Whether `TEXT_EMBEDDINGS_ONNX_TIMING` asks for stage logs on stderr.
 fn onnx_timing_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        std::env::var_os("VIDEO_ANALYSIS_ONNX_TIMING")
+        std::env::var_os("TEXT_EMBEDDINGS_ONNX_TIMING")
             .map(|value| {
                 let value = value.to_string_lossy();
                 !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")

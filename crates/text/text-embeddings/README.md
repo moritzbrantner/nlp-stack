@@ -37,7 +37,8 @@ query/passage role) for surfaces that cannot load a model, such as WASM.
 ## Feature flags
 
 - `tokenizers`: tokenizer loading and model bundle tokenizer support
-- `onnx`: ONNX-backed text embedding runtime support
+- `onnx`: ONNX-backed text embedding runtime support; `TEXT_EMBEDDINGS_ONNX_TIMING=1`
+  logs model loading and inference to stderr
 - `candle`: Candle-backed text embedding runtime support
 - `external-tests`: opt-in model/runtime checks
 
