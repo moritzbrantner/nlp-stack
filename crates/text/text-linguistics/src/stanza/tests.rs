@@ -127,6 +127,12 @@ fn maps_sidecar_errors_to_typed_errors() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn default_sidecar_uses_the_default_endpoint() {
+    assert_eq!(StanzaSidecar::default().endpoint(), STANZA_DEFAULT_ENDPOINT);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn unreachable_sidecar_is_a_typed_error() {
     // Bind and drop a listener so the port is very likely closed.
     let port = std::net::TcpListener::bind("127.0.0.1:0")

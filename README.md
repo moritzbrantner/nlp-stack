@@ -22,6 +22,10 @@ Normal feature work may use the exact `moenarch-foundation` revision declared in
 
 See [docs/SOURCE_DEVELOPMENT.md](docs/SOURCE_DEVELOPMENT.md).
 
+## Configuration
+
+Environment variables, server addresses and their defaults are listed in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
 ## Local verification
 
 ```bash
