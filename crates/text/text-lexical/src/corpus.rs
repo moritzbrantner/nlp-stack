@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use math_sparse_data::{CooMatrix, CsrMatrix, SparseVector};
 use serde::{Deserialize, Serialize};
@@ -153,14 +153,12 @@ impl TextCorpus {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut corpus = Self::new(options);
-        for (index, text) in texts.into_iter().enumerate() {
-            corpus.add_document(TextCorpusDocument::new(
-                format!("doc-{index}"),
-                text.as_ref(),
-            ))?;
-        }
-        Ok(corpus)
+        let documents = texts
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| TextCorpusDocument::new(format!("doc-{index}"), text.as_ref()))
+            .collect();
+        Ok(Self { options, documents })
     }
 
     /// Builds this value from corpus documents.
@@ -169,8 +167,13 @@ impl TextCorpus {
         I: IntoIterator<Item = TextCorpusDocument>,
     {
         let mut corpus = Self::new(options);
+        let mut ids = HashSet::new();
         for document in documents {
-            corpus.add_document(document)?;
+            validate_document_id(&document.id)?;
+            if !ids.insert(document.id.clone()) {
+                return Err(duplicate_document_id(&document.id));
+            }
+            corpus.documents.push(document);
         }
         Ok(corpus)
     }
@@ -181,11 +184,12 @@ impl TextCorpus {
         I: IntoIterator<Item = D>,
         D: Borrow<TextDocumentContract>,
     {
-        let mut corpus = Self::new(options);
-        for document in documents {
-            corpus.add_document_contract(document.borrow())?;
-        }
-        Ok(corpus)
+        Self::from_documents(
+            documents
+                .into_iter()
+                .map(|item| text_corpus_document_from_contract(item.borrow())),
+            options,
+        )
     }
 
     /// Builds this value from portable text segment contracts.
@@ -194,11 +198,12 @@ impl TextCorpus {
         I: IntoIterator<Item = S>,
         S: Borrow<TextSegmentContract>,
     {
-        let mut corpus = Self::new(options);
-        for segment in segments {
-            corpus.add_segment_contract(segment.borrow())?;
-        }
-        Ok(corpus)
+        Self::from_documents(
+            segments
+                .into_iter()
+                .map(|item| text_corpus_document_from_segment_contract(item.borrow())),
+            options,
+        )
     }
 
     /// Adds document to this value.
@@ -332,15 +337,15 @@ impl TextCorpus {
     /// Returns a reproducible lexical corpus snapshot.
     pub fn snapshot(&self) -> Result<TextCorpusSnapshot> {
         let mut snapshot = self.to_tfidf_corpus()?.snapshot();
-        for snapshot_document in &mut snapshot.documents {
-            if let Some(document) = self.document(&snapshot_document.id) {
-                snapshot_document.language = document.language.clone();
-                snapshot_document.timestamp = document.timestamp;
-                snapshot_document.source = document.source.clone();
-                snapshot_document.provenance = document.provenance.clone();
-                snapshot_document.annotations = document.annotations.clone();
-                snapshot_document.metadata = document.metadata.clone();
-            }
+        // TF-IDF construction and serialization both preserve input order.
+        for (snapshot_document, document) in snapshot.documents.iter_mut().zip(&self.documents) {
+            debug_assert_eq!(snapshot_document.id, document.id);
+            snapshot_document.language = document.language.clone();
+            snapshot_document.timestamp = document.timestamp;
+            snapshot_document.source = document.source.clone();
+            snapshot_document.provenance = document.provenance.clone();
+            snapshot_document.annotations = document.annotations.clone();
+            snapshot_document.metadata = document.metadata.clone();
         }
         Ok(snapshot)
     }
@@ -590,7 +595,7 @@ impl Bm25Corpus {
     {
         let mut corpus = Self::new(options);
         for (index, text) in texts.into_iter().enumerate() {
-            corpus.add_document(format!("doc-{index}"), text.as_ref())?;
+            corpus.index_unique_document(format!("doc-{index}"), text.as_ref())?;
         }
         Ok(corpus)
     }
@@ -601,9 +606,7 @@ impl Bm25Corpus {
         I: IntoIterator<Item = TextDocument<'a>>,
     {
         let mut corpus = Self::new(options);
-        for document in documents {
-            corpus.add_text_document(&document)?;
-        }
+        index_documents(documents, |id, text| corpus.index_unique_document(id, text))?;
         Ok(corpus)
     }
 
@@ -616,11 +619,10 @@ impl Bm25Corpus {
     where
         I: IntoIterator<Item = TextSegment<'a>>,
     {
-        validate_stream_id(stream_id)?;
         let mut corpus = Self::new(options);
-        for segment in segments {
-            corpus.add_text_segment(stream_id, &segment)?;
-        }
+        index_segments(stream_id, segments, |id, text| {
+            corpus.index_unique_document(id, text)
+        })?;
         Ok(corpus)
     }
 
@@ -665,14 +667,14 @@ impl Bm25Corpus {
     /// Adds add document to this value.
     pub fn add_document(&mut self, id: impl Into<String>, text: &str) -> Result<usize> {
         let id = id.into();
-        if id.trim().is_empty() {
-            return Err(invalid_argument("document id must not be empty"));
-        }
+        validate_document_id(&id)?;
         if self.documents.iter().any(|document| document.id == id) {
-            return Err(invalid_argument(format!(
-                "document id `{id}` already exists"
-            )));
+            return Err(duplicate_document_id(&id));
         }
+        self.index_unique_document(id, text)
+    }
+
+    fn index_unique_document(&mut self, id: String, text: &str) -> Result<usize> {
         if self.options.k1 <= 0.0 || !self.options.k1.is_finite() {
             return Err(invalid_argument(
                 "BM25 k1 must be finite and greater than zero",
@@ -791,7 +793,7 @@ impl TfIdfCorpus {
     {
         let mut corpus = Self::new(options);
         for (index, text) in texts.into_iter().enumerate() {
-            corpus.add_document(format!("doc-{index}"), text.as_ref())?;
+            corpus.index_unique_document(format!("doc-{index}"), text.as_ref())?;
         }
         Ok(corpus)
     }
@@ -802,9 +804,7 @@ impl TfIdfCorpus {
         I: IntoIterator<Item = TextDocument<'a>>,
     {
         let mut corpus = Self::new(options);
-        for document in documents {
-            corpus.add_text_document(&document)?;
-        }
+        index_documents(documents, |id, text| corpus.index_unique_document(id, text))?;
         Ok(corpus)
     }
 
@@ -817,11 +817,10 @@ impl TfIdfCorpus {
     where
         I: IntoIterator<Item = TextSegment<'a>>,
     {
-        validate_stream_id(stream_id)?;
         let mut corpus = Self::new(options);
-        for segment in segments {
-            corpus.add_text_segment(stream_id, &segment)?;
-        }
+        index_segments(stream_id, segments, |id, text| {
+            corpus.index_unique_document(id, text)
+        })?;
         Ok(corpus)
     }
 
@@ -871,15 +870,14 @@ impl TfIdfCorpus {
     /// Adds add document to this value.
     pub fn add_document(&mut self, id: impl Into<String>, text: &str) -> Result<usize> {
         let id = id.into();
-        if id.trim().is_empty() {
-            return Err(invalid_argument("document id must not be empty"));
-        }
+        validate_document_id(&id)?;
         if self.documents.iter().any(|document| document.id == id) {
-            return Err(invalid_argument(format!(
-                "document id `{id}` already exists"
-            )));
+            return Err(duplicate_document_id(&id));
         }
+        self.index_unique_document(id, text)
+    }
 
+    fn index_unique_document(&mut self, id: String, text: &str) -> Result<usize> {
         let term_counts = term_counts(text, &self.options);
         let mut indexed = IndexedDocument {
             id,
@@ -1234,6 +1232,40 @@ fn tfidf_from_snapshot_parts(snapshot: &TextCorpusSnapshot) -> Result<TfIdfCorpu
     })
 }
 
+// Keep duplicate tracking local to each batch. Stop consuming input
+// on the first invalid ID or indexing error.
+fn index_documents<'a>(
+    documents: impl IntoIterator<Item = TextDocument<'a>>,
+    mut index: impl FnMut(String, &str) -> Result<usize>,
+) -> Result<()> {
+    let mut ids = HashSet::new();
+    for document in documents {
+        validate_document_id(document.id)?;
+        if !ids.insert(document.id) {
+            return Err(duplicate_document_id(document.id));
+        }
+        index(document.id.to_owned(), document.text)?;
+    }
+    Ok(())
+}
+
+fn index_segments<'a>(
+    stream_id: &str,
+    segments: impl IntoIterator<Item = TextSegment<'a>>,
+    mut index: impl FnMut(String, &str) -> Result<usize>,
+) -> Result<()> {
+    validate_stream_id(stream_id)?;
+    let mut indices = HashSet::new();
+    for segment in segments {
+        let id = segment_document_id(stream_id, segment.segment_index);
+        if !indices.insert(segment.segment_index) {
+            return Err(duplicate_document_id(&id));
+        }
+        index(id, segment.text)?;
+    }
+    Ok(())
+}
+
 fn validate_document_id(id: &str) -> Result<()> {
     if id.trim().is_empty() {
         return Err(invalid_argument("document id must not be empty"));
@@ -1477,6 +1509,47 @@ mod tests {
             restored.search("cargo rust", 1).unwrap(),
             corpus.search("cargo rust", 1).unwrap()
         );
+    }
+
+    #[test]
+    fn snapshot_keeps_metadata_in_input_order() {
+        let documents = ["z", "ä", "a"].map(|id| {
+            let mut document = TextCorpusDocument::new(id, "same text");
+            document.metadata.insert("key".into(), id.into());
+            document
+        });
+        let corpus = TextCorpus::from_documents(documents, CorpusOptions::default()).unwrap();
+        let snapshot = corpus.snapshot().unwrap();
+        assert_eq!(snapshot.documents.len(), 3);
+        for (doc, expected) in snapshot.documents.iter().zip(["z", "ä", "a"]) {
+            assert_eq!(doc.id, expected);
+            assert_eq!(doc.metadata["key"], expected);
+        }
+    }
+
+    #[test]
+    fn batch_indexes_stop_at_the_first_repeated_segment() {
+        let segments = || {
+            [7, 0, 7]
+                .into_iter()
+                .map(|segment_index| TextSegment {
+                    segment_index,
+                    timestamp: None,
+                    text: "same text",
+                    language: None,
+                    is_final: true,
+                })
+                .chain(std::iter::once_with(|| panic!("read past duplicate")))
+        };
+        for error in [
+            TfIdfCorpus::from_text_segments("subs", segments(), CorpusOptions::default())
+                .unwrap_err(),
+            Bm25Corpus::from_text_segments("subs", segments(), Bm25Options::default()).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, DetectError::InvalidArgument(message) if message == "document id `subs:7` already exists")
+            );
+        }
     }
 
     #[test]
