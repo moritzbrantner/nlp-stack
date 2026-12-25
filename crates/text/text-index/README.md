@@ -128,3 +128,41 @@ diagnostics describing the correction that produced the winning score.
 - `moritzbrantner-text-lexical`
 - `moritzbrantner-text-embeddings`
 - `moritzbrantner-text-retrieval`
+
+## Query work bounds
+
+A lexical query reads zero stored vectors, even when vector storage is
+unavailable. Semantic and hybrid queries read the vector store once. For V
+stored vectors of width D that materializes V × D scalars. The temporary
+search index takes ownership of those vectors. It still builds an exact index
+per request.
+
+Fuzzy expansion shares one chunk snapshot and at most one fallback BM25
+corpus across all variants. Each variant still performs a lexical search.
+The memory store retains its BM25 corpus across sequential requests until
+a write invalidates it. Concurrent cold readers can each prepare a corpus
+before one is installed. SQLite with FTS5 uses its own lexical candidates.
+Each request reads fresh chunk data because stores may change independently.
+No snapshot or derived corpus is serialized. BM25 construction retains one
+additional ordered ID set to avoid pairwise duplicate checks during ingestion.
+
+Each pass filters before truncation and orders by score, normalized semantic
+score and chunk ID. Required phrases may admit zero-score hits, so those
+requests inspect every chunk. For A admitted candidates and a pass limit K,
+at most min(A, K) owned results, snippets and explanations are built. Fuzzy
+passes use the candidate limit widened to at least the requested result count
+before merging corrections. The final response is limited to the requested K.
+
+Run `cargo test --locked -p moenarch-text-index --features sqlite --lib surface::fuzzy`.
+The counters measure logical operations in synchronous tests. They exclude
+allocator internals, database pages, lower-level kernel work and elapsed time.
+
+| Variable | Cases | Checked behavior |
+| --- | --- | --- |
+| Chunks and fuzzy variants | 8, 32, 128 chunks × 1, 2, 4 variants | One snapshot per request, no repeat memory build until removal or replacement |
+| Vector count | 0, 1, 8, 24 at 24 chunks | Lexical independence and semantic coverage |
+| Width and output limit | 16, 128, 512 dimensions × 1, 3, 32 results | Scalar reads, stable ties, filtering and owned results |
+| Unavailable vectors | Failing store and corrupt SQLite blobs | Lexical success and explicit semantic errors |
+
+Extend the fixture series in `src/surface/fuzzy/query_work.rs` to cover
+another shape. Keep output assertions alongside the counters.

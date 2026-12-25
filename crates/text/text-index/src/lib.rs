@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 
 pub mod surface;
+#[cfg(test)]
+mod work;
 
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "sqlite")]
@@ -440,8 +442,35 @@ pub trait TextIndexStore {
     fn inspect(&self) -> Result<IndexInspectReport>;
 }
 
+// Derived state, like the retrieval ANN graph. Cloning and persistence copy
+// the authoritative store only. Warming the cache cannot change equality.
+#[derive(Default)]
+struct MemoryLexicalCache(std::sync::OnceLock<Bm25Corpus>);
+
+impl Clone for MemoryLexicalCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for MemoryLexicalCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for MemoryLexicalCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoryLexicalCache")
+            .field("built", &self.0.get().is_some())
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MemoryIndexStore {
+    #[serde(skip)]
+    lexical: MemoryLexicalCache,
     documents: BTreeMap<String, IndexDocument>,
     chunks: BTreeMap<String, IndexChunk>,
     vectors: BTreeMap<String, StoredVector>,
@@ -466,6 +495,7 @@ impl TextIndexStore for MemoryIndexStore {
         vectors: Vec<StoredVector>,
         _options: &IndexBuildOptions,
     ) -> Result<IndexMutationReport> {
+        self.lexical.0.take();
         let replaced = self.documents.contains_key(&document.id) as usize;
         remove_document_state(
             &mut self.documents,
@@ -502,6 +532,7 @@ impl TextIndexStore for MemoryIndexStore {
         let mut removed = 0;
         for document_id in document_ids {
             if self.documents.contains_key(document_id) {
+                self.lexical.0.take();
                 remove_document_state(
                     &mut self.documents,
                     &mut self.chunks,
@@ -527,12 +558,21 @@ impl TextIndexStore for MemoryIndexStore {
         Ok(self.vectors.values().cloned().collect())
     }
 
-    fn lexical_candidates(
-        &self,
-        _query: &str,
-        _limit: usize,
-    ) -> Result<Option<Vec<(String, f32)>>> {
-        Ok(None)
+    fn lexical_candidates(&self, query: &str, limit: usize) -> Result<Option<Vec<(String, f32)>>> {
+        let corpus = match self.lexical.0.get() {
+            Some(corpus) => corpus,
+            None => {
+                let built = build_bm25(self.chunks.values(), &Bm25Options::default())?;
+                self.lexical.0.get_or_init(|| built)
+            }
+        };
+        Ok(Some(
+            corpus
+                .search(query, limit)?
+                .into_iter()
+                .map(|hit| (hit.id, hit.score))
+                .collect(),
+        ))
     }
 
     fn inspect(&self) -> Result<IndexInspectReport> {
@@ -552,6 +592,28 @@ impl TextIndexStore for MemoryIndexStore {
                 .sum::<usize>(),
             sqlite_fts5_available: None,
         })
+    }
+}
+
+// A logical query can have many lexical variants. Keep the store snapshot and
+// fallback BM25 corpus together for that query only. External stores may change
+// between calls, even without a mutation through TextIndex.
+struct SearchSnapshot {
+    chunks: BTreeMap<String, IndexChunk>,
+    bm25: Option<Bm25Corpus>,
+}
+
+impl SearchSnapshot {
+    fn new(chunks: Vec<IndexChunk>) -> Self {
+        #[cfg(test)]
+        work::record(|work| work.snapshot_chunks += chunks.len());
+        Self {
+            chunks: chunks
+                .into_iter()
+                .map(|chunk| (chunk.id.clone(), chunk))
+                .collect(),
+            bm25: None,
+        }
     }
 }
 
@@ -675,6 +737,14 @@ impl<B: TextEmbedderBackend, S: TextIndexStore> TextIndex<B, S> {
     }
 
     pub fn search(&self, query: &IndexQuery) -> Result<Vec<IndexSearchResult>> {
+        self.search_in(query, None)
+    }
+
+    fn search_in(
+        &self,
+        query: &IndexQuery,
+        snapshot: Option<&mut SearchSnapshot>,
+    ) -> Result<Vec<IndexSearchResult>> {
         validate_query(query)?;
         let embedder = match (&self.embedder, query.mode) {
             (_, IndexSearchMode::Lexical) => None,
@@ -685,12 +755,15 @@ impl<B: TextEmbedderBackend, S: TextIndexStore> TextIndex<B, S> {
         let required_phrases =
             normalize_required_phrases(&query.required_phrases, &self.corpus_options.processing);
         let limit = query.candidate_limit.max(query.top_k).max(1);
-        let chunks = self
-            .store
-            .chunks()?
-            .into_iter()
-            .map(|chunk| (chunk.id.clone(), chunk))
-            .collect::<BTreeMap<_, _>>();
+        let mut local;
+        let snapshot = match snapshot {
+            Some(shared) => shared,
+            None => {
+                local = SearchSnapshot::new(self.store.chunks()?);
+                &mut local
+            }
+        };
+        let chunks = &snapshot.chunks;
         if chunks.is_empty() {
             return Err(TextIndexError::InvalidArgument(
                 "search index is empty".to_string(),
@@ -708,14 +781,23 @@ impl<B: TextEmbedderBackend, S: TextIndexStore> TextIndex<B, S> {
         };
 
         let lexical_scores = if query.mode != IndexSearchMode::Semantic {
+            #[cfg(test)]
+            work::record(|work| work.lexical_passes += 1);
             match self.store.lexical_candidates(&normalized_query, limit)? {
                 Some(candidates) => candidates.into_iter().collect::<BTreeMap<_, _>>(),
-                None => bm25_candidates(
-                    chunks.values(),
-                    &normalized_query,
-                    limit,
-                    &self.bm25_options,
-                )?,
+                None => {
+                    let corpus = match &snapshot.bm25 {
+                        Some(corpus) => corpus,
+                        None => snapshot
+                            .bm25
+                            .insert(build_bm25(chunks.values(), &self.bm25_options)?),
+                    };
+                    corpus
+                        .search(&normalized_query, limit)?
+                        .into_iter()
+                        .map(|hit| (hit.id, hit.score))
+                        .collect()
+                }
             }
         } else {
             BTreeMap::new()
@@ -724,46 +806,63 @@ impl<B: TextEmbedderBackend, S: TextIndexStore> TextIndex<B, S> {
         let semantic_scores = if let Some(embedder) = embedder {
             // The model sees the query as written; lexical normalization is for BM25.
             let query_vector = embedder.embed_query(&query.text)?;
-            vector_candidates(&vectors, &chunks, query_vector.as_slice(), limit)?
+            vector_candidates(vectors, chunks, query_vector.as_slice(), limit)?
         } else {
             BTreeMap::new()
         };
 
         let normalized_semantic = normalize_scores(&semantic_scores);
         let normalized_lexical = normalize_scores(&lexical_scores);
-        let mut ids = BTreeSet::new();
-        ids.extend(normalized_semantic.keys().cloned());
-        ids.extend(normalized_lexical.keys().cloned());
-        if !required_phrases.is_empty() {
-            ids.extend(chunks.values().filter_map(|chunk| {
+        // A required phrase may admit a zero-score hit. In that case visit all
+        // chunks once instead of testing matching text again during ranking.
+        let ids = if required_phrases.is_empty() {
+            normalized_semantic
+                .keys()
+                .chain(normalized_lexical.keys())
+                .collect::<BTreeSet<_>>()
+        } else {
+            chunks.keys().collect()
+        };
+
+        let (semantic_weight, lexical_weight) = effective_weights(query);
+        #[cfg(test)]
+        work::record(|work| work.candidates += ids.len());
+        let mut results = ids
+            .into_iter()
+            .filter_map(|chunk_id| {
+                let chunk = chunks.get(chunk_id)?;
+                if !matches_filter(chunk, &query.filter) {
+                    return None;
+                }
                 let matched_phrases = matched_required_phrases(
                     &chunk.text,
                     &required_phrases,
                     &self.corpus_options.processing,
                 );
-                (matched_phrases.len() == required_phrases.len()).then(|| chunk.id.clone())
-            }));
-        }
-
-        let (semantic_weight, lexical_weight) = effective_weights(query);
-        let mut results = ids
-            .into_iter()
-            .filter_map(|chunk_id| {
-                let chunk = chunks.get(&chunk_id)?;
-                if !matches_filter(chunk, &query.filter) {
-                    return None;
-                }
-                let matched_phrases =
-                    matched_required_phrases(&chunk.text, &required_phrases, &self.corpus_options.processing);
                 if matched_phrases.len() != required_phrases.len() {
                     return None;
                 }
-                let semantic_raw = semantic_scores.get(&chunk_id).copied().unwrap_or(0.0);
-                let lexical_raw = lexical_scores.get(&chunk_id).copied().unwrap_or(0.0);
-                let semantic = normalized_semantic.get(&chunk_id).copied().unwrap_or(0.0);
-                let lexical = normalized_lexical.get(&chunk_id).copied().unwrap_or(0.0);
+                let semantic = normalized_semantic.get(chunk_id).copied().unwrap_or(0.0);
+                let lexical = normalized_lexical.get(chunk_id).copied().unwrap_or(0.0);
                 let score = semantic * semantic_weight + lexical * lexical_weight;
-                Some(IndexSearchResult {
+                Some((chunk, score, semantic, lexical, matched_phrases))
+            })
+            .collect::<Vec<_>>();
+        results.sort_by(|left, right| {
+            right
+                .1
+                .total_cmp(&left.1)
+                .then_with(|| right.2.total_cmp(&left.2))
+                .then_with(|| left.0.id.cmp(&right.0.id))
+        });
+        #[cfg(test)]
+        work::record(|work| work.admitted += results.len());
+        // Snippets, explanations and owned chunks are needed only for winners.
+        let results = results.into_iter().take(query.top_k)
+            .map(|(chunk, score, semantic, lexical, matched_phrases)| {
+                #[cfg(test)]
+                work::record(|work| work.materialized += 1);
+                IndexSearchResult {
                     chunk_id: chunk.id.clone(),
                     document_id: chunk.document_id.clone(),
                     score,
@@ -771,8 +870,8 @@ impl<B: TextEmbedderBackend, S: TextIndexStore> TextIndex<B, S> {
                     matched_phrases,
                     chunk: chunk.clone(),
                     score_breakdown: IndexScoreBreakdown {
-                        semantic_score: semantic_raw,
-                        lexical_score: lexical_raw,
+                        semantic_score: semantic_scores.get(&chunk.id).copied().unwrap_or(0.0),
+                        lexical_score: lexical_scores.get(&chunk.id).copied().unwrap_or(0.0),
                         normalized_semantic_score: semantic,
                         normalized_lexical_score: lexical,
                         semantic_weight,
@@ -783,22 +882,8 @@ impl<B: TextEmbedderBackend, S: TextIndexStore> TextIndex<B, S> {
                             )
                         }),
                     },
-                })
-            })
-            .collect::<Vec<_>>();
-        results.sort_by(|left, right| {
-            right
-                .score
-                .total_cmp(&left.score)
-                .then_with(|| {
-                    right
-                        .score_breakdown
-                        .normalized_semantic_score
-                        .total_cmp(&left.score_breakdown.normalized_semantic_score)
-                })
-                .then_with(|| left.chunk_id.cmp(&right.chunk_id))
-        });
-        results.truncate(query.top_k);
+                }
+            }).collect();
         Ok(results)
     }
 
@@ -1366,37 +1451,33 @@ fn embed_chunks<B: TextEmbedderBackend>(
         .collect()
 }
 
-fn bm25_candidates<'a>(
+fn build_bm25<'a>(
     chunks: impl Iterator<Item = &'a IndexChunk>,
-    query: &str,
-    limit: usize,
     options: &Bm25Options,
-) -> Result<BTreeMap<String, f32>> {
+) -> Result<Bm25Corpus> {
+    #[cfg(test)]
+    work::record(|work| work.bm25_builds += 1);
     let mut bm25 = Bm25Corpus::new(options.clone());
     for chunk in chunks {
         bm25.add_document(chunk.id.clone(), &chunk.text)?;
     }
-    Ok(bm25
-        .search(query, limit)?
-        .into_iter()
-        .map(|hit| (hit.id, hit.score))
-        .collect())
+    Ok(bm25)
 }
 
 fn vector_candidates(
-    vectors: &BTreeMap<String, StoredVector>,
+    vectors: BTreeMap<String, StoredVector>,
     chunks: &BTreeMap<String, IndexChunk>,
     query_vector: &[f32],
     limit: usize,
 ) -> Result<BTreeMap<String, f32>> {
     let mut index = VectorSearchIndex::new();
-    for vector in vectors.values() {
+    for vector in vectors.into_values() {
         if !chunks.contains_key(&vector.chunk_id) {
             continue;
         }
         index.add(VectorRecord::with_payload(
-            VectorRecordId::from(vector.chunk_id.clone()),
-            DenseVector::new(vector.vector.clone())?,
+            VectorRecordId::from(vector.chunk_id),
+            DenseVector::new(vector.vector)?,
             VectorRecordMetadata::default(),
         ))?;
     }

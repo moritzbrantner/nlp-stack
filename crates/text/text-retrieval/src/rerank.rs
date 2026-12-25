@@ -9,8 +9,6 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use text_core::{tokenize, DetectError, Result as CoreResult, TextProcessingOptions, TokenKind};
 
-use crate::SearchResult;
-
 /// Request for query/document reranking.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,7 +137,7 @@ pub fn rerank_documents_with_context(
     };
     let mut results = request
         .documents
-        .iter()
+        .into_iter()
         .enumerate()
         .map(|(index, document)| {
             let (score, runtime) = if let Some((runtime, scores)) = &backend_scores {
@@ -151,14 +149,14 @@ pub fn rerank_documents_with_context(
                 match request.imported_scores.get(index).copied() {
                     Some(score) => (score, None),
                     None => (
-                        lexical_overlap_score(&request.query, document),
+                        lexical_overlap_score(&request.query, &document),
                         Some(RerankerRuntime::RuleBased.as_str().to_string()),
                     ),
                 }
             };
             RerankResult {
                 index,
-                document: document.clone(),
+                document,
                 score,
                 runtime,
                 model_id: context.model_id.clone(),
@@ -206,50 +204,6 @@ fn lexical_overlap_score(query: &str, document: &str) -> f32 {
         .filter(|term| document_terms.contains(term.as_str()))
         .count();
     overlap as f32 / query_terms.len() as f32
-}
-
-pub(crate) fn rerank_search_results(
-    query: &str,
-    results: &mut Vec<SearchResult>,
-    top_k: usize,
-    context: &mut RerankExecutionContext<'_>,
-) -> CoreResult<()> {
-    let candidate_count = results.len();
-    if candidate_count == 0 {
-        return Ok(());
-    }
-    let request = RerankRequest {
-        query: query.to_string(),
-        documents: results
-            .iter()
-            .map(|result| result.snippet.clone())
-            .collect(),
-        top_k: top_k.max(1),
-        imported_scores: results.iter().map(|result| result.score).collect(),
-    };
-    let response = rerank_documents_with_context(request, context)?;
-    let mut ranked = Vec::new();
-    for reranked in response.results {
-        if let Some(mut result) = results.get(reranked.index).cloned() {
-            result.score = reranked.score;
-            if let Some(runtime) = reranked.runtime {
-                result
-                    .metadata
-                    .insert("rerank_runtime".to_string(), runtime);
-            }
-            if let Some(model_id) = reranked.model_id {
-                result
-                    .metadata
-                    .insert("rerank_model_id".to_string(), model_id);
-            }
-            ranked.push(result);
-        }
-    }
-    *results = ranked;
-    if results.len() > candidate_count {
-        results.truncate(candidate_count);
-    }
-    Ok(())
 }
 
 fn default_rerank_top_k() -> usize {

@@ -113,3 +113,27 @@ in-memory indexes and do not write files.
 - `moritzbrantner-text-lexical`
 - `moritzbrantner-vector-analysis-index`
 - `moenarch-corpus-core` (portable corpus/retrieval interchange; no committed dependency yet)
+
+## Search and reranking work
+
+`RetrievalIndex` retains its passage vectors and lexical corpus across searches.
+A lexical query makes no embedding call. Semantic and hybrid queries embed
+the query once. An ingestion that replaces a document still rebuilds the
+indexes and embeds the entire remaining nonempty chunk set in one batch.
+
+The retrieval window is the larger of `rerank_window` and four times
+`top_k`, bounded by available chunks. Document ID and substring filters can
+require considering the whole collection before ranking. A caller-supplied
+reranker sees every surviving candidate in the initial rank order in one
+call, including candidates beyond the window when post-filtering requires
+it. Empty sets skip that call. Backend failures propagate to the caller.
+
+Reranking needs a snippet per surviving candidate. The implementation moves
+those strings through scoring and copies chunk metadata only for returned
+hits. Without reranking, only the winners need snippets. No timing threshold
+or change to relevance policy follows from these work counts.
+
+Run `cargo test --locked -p moenarch-text-retrieval --lib`. The tests vary
+collection size (4, 16, 64), post-filter survivors (0, 1, 8, 32) and result
+limit (1, 3, 10 and a separate overflow case). They check backend visits,
+replacement, stable ties, late winners, provenance and error propagation.

@@ -504,3 +504,174 @@ fn from_parts_validates_dimension_mismatch() {
 
     assert!(matches!(err, DetectError::InvalidArgument(message) if message.contains("dimensions")));
 }
+
+#[test]
+fn oversized_top_k_returns_all_available_hits_without_overflow() {
+    let mut index = RetrievalIndex::new(embedder());
+    index
+        .ingest_documents(
+            &[SearchDocument::new("one", "shared evidence")],
+            &IngestionOptions::default(),
+        )
+        .unwrap();
+    let hits = index
+        .search(&SearchQuery::full_text("shared", usize::MAX))
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].document_id, "one");
+}
+
+#[derive(Default)]
+struct ObservedEmbedder {
+    batches: Cell<usize>,
+    passages: Cell<usize>,
+    queries: Cell<usize>,
+}
+
+impl TextEmbeddingBackend for ObservedEmbedder {
+    fn embed_text(&self, _: &str) -> text_core::Result<DenseVector> {
+        DenseVector::new([1.0, 0.0])
+    }
+
+    fn embed_passages(&self, texts: &[&str]) -> text_core::Result<Vec<DenseVector>> {
+        self.batches.set(self.batches.get() + 1);
+        self.passages.set(self.passages.get() + texts.len());
+        self.embed_batch(texts)
+    }
+
+    fn embed_query(&self, text: &str) -> text_core::Result<DenseVector> {
+        self.queries.set(self.queries.get() + 1);
+        self.embed_text(text)
+    }
+}
+
+#[test]
+fn searches_do_not_rebuild_embeddings_but_replacements_still_embed_every_chunk() {
+    for count in [4, 16, 64] {
+        let mut index = RetrievalIndex::new(ObservedEmbedder::default());
+        let docs = (0..count)
+            .map(|id| SearchDocument::new(format!("doc-{id:03}"), "shared text"))
+            .collect::<Vec<_>>();
+        let options = IngestionOptions::default();
+        index.ingest_documents(&docs, &options).unwrap();
+        let backend = index.embedder();
+        assert_eq!((backend.batches.get(), backend.passages.get()), (1, count));
+        for mode in [
+            RetrievalMode::FullText,
+            RetrievalMode::Semantic,
+            RetrievalMode::Hybrid,
+        ] {
+            let query = SearchQuery::new("shared", 3).mode(mode);
+            let before = backend.queries.get();
+            let hits = index.search(&query).unwrap();
+            assert_eq!(hits, index.search(&query).unwrap());
+            assert_eq!(hits[0].document_id, "doc-000");
+            assert_eq!(
+                backend.queries.get() - before,
+                if mode == RetrievalMode::FullText {
+                    0
+                } else {
+                    2
+                }
+            );
+            assert_eq!((backend.batches.get(), backend.passages.get()), (1, count));
+        }
+        index
+            .ingest_documents(&[SearchDocument::new("doc-000", "replacement")], &options)
+            .unwrap();
+        assert_eq!(index.embedder().batches.get(), 2);
+        assert_eq!(index.embedder().passages.get(), 2 * count);
+        let hits = index
+            .search(&SearchQuery::full_text("shared", count))
+            .unwrap();
+        assert_eq!(hits.len(), count - 1);
+        assert_eq!(hits[0].document_id, "doc-001");
+    }
+}
+
+#[derive(Default)]
+struct ObservedReranker {
+    visits: Vec<usize>,
+    fail: bool,
+}
+
+impl TextReranker for ObservedReranker {
+    fn rerank(&mut self, _: &str, documents: &[String]) -> text_core::Result<Vec<f32>> {
+        self.visits.push(documents.len());
+        if self.fail {
+            return Err(invalid_argument("reranker unavailable"));
+        }
+        Ok(documents
+            .iter()
+            .map(|text| if text.contains("winner") { 1.0 } else { 0.0 })
+            .collect())
+    }
+
+    fn runtime(&self) -> RerankerRuntime {
+        RerankerRuntime::External
+    }
+}
+
+#[test]
+fn post_filter_reranking_visits_every_survivor_once_before_top_k() {
+    let mut index = RetrievalIndex::new(embedder());
+    let docs = (0..32)
+        .map(|id| {
+            let text = if id == 31 {
+                "shared winner"
+            } else {
+                "shared other"
+            };
+            SearchDocument::new(format!("doc-{id:02}"), text)
+        })
+        .collect::<Vec<_>>();
+    index
+        .ingest_documents(&docs, &IngestionOptions::default())
+        .unwrap();
+    for survivors in [0, 1, 8, 32] {
+        for k in [1, 3, 10] {
+            let mut query = SearchQuery::full_text("shared", k).filter(SearchFilter {
+                document_ids: (32 - survivors..=32)
+                    .map(|i| format!("doc-{i:02}"))
+                    .collect(),
+                ..Default::default()
+            });
+            query.hybrid.rerank_window = 1;
+            query.hybrid.rerank = true;
+            let mut backend = ObservedReranker::default();
+            let hits = index
+                .search_with_context(
+                    &query,
+                    &mut RerankExecutionContext {
+                        reranker: Some(&mut backend),
+                        model_id: Some("fixture".into()),
+                    },
+                )
+                .unwrap();
+            assert_eq!(hits.len(), k.min(survivors));
+            if survivors == 0 {
+                assert!(backend.visits.is_empty());
+                continue;
+            }
+            assert_eq!(backend.visits, [survivors]);
+            assert_eq!(hits[0].document_id, "doc-31");
+            assert_eq!(hits[0].metadata["rerank_model_id"], "fixture");
+            assert_eq!(hits[0].metadata["rerank_runtime"], "external");
+            assert!(hits[1..]
+                .windows(2)
+                .all(|pair| pair[0].document_id < pair[1].document_id));
+            backend.fail = true;
+            let error = index
+                .search_with_context(
+                    &query,
+                    &mut RerankExecutionContext {
+                        reranker: Some(&mut backend),
+                        model_id: None,
+                    },
+                )
+                .unwrap_err();
+            assert!(error.to_string().contains("reranker unavailable"));
+            assert_eq!(backend.visits, [survivors, survivors]);
+        }
+    }
+}
