@@ -225,11 +225,11 @@ Timeline, hotspot, graph, dimensionality-reduction, speaker, and comparison surf
 
 ## Registry and adapters
 
-`nlp-package-registry` is an outermost leaf composition root. It may depend on many capabilities so aggregate CLI/server/WASM boundaries can discover and dispatch them, but semantic/domain crates must never depend on the registry.
+`nlp-package-registry` is an outermost leaf composition root. It may depend on many capabilities so the aggregate WASM boundary can discover and dispatch them, but semantic/domain crates must never depend on the registry.
 
 The preferred Rust API is direct typed capability usage, not registry dispatch.
 
-Adapters are earned by an actual independent consumption/deployment requirement. Do not automatically create a CLI, server, WASM package, or frontend for every capability.
+Adapters are earned by an actual independent consumption/deployment requirement. Do not automatically create a CLI, server, WASM package, or frontend for every capability. The generated CLI and server crates had no consumer and were removed (#264).
 
 The browser/demo default is one NLP workbench/showcase that exposes useful capabilities. Keep a capability-specific application only when it has genuinely distinct UX needs. Browser smoke fixtures may remain narrow automated fixtures without becoming maintained mini-products.
 
