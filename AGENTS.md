@@ -40,12 +40,13 @@ python3 scripts/check_release_plan.py --check docs/repository-split/release-plan
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
-CI tests the workspace with default features, which leaves out most model code. After a change to model loading or execution, also test the affected crate with its model features:
+The default features leave out most model code. After a change to model loading or execution, also test the affected crate with its model features, as CI does:
 
 ```bash
 cargo test --locked -p moenarch-text-embeddings --features onnx,candle
 cargo test --locked -p moenarch-text-classification --features local-models
 cargo test --locked -p moenarch-text-question-answering --features local-onnx
+cargo test --locked -p moenarch-text-linguistics --features candle,model-bundles
 ```
 
 `--all-features` includes `cuda` and needs the CUDA toolkit (`nvcc`).

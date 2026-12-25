@@ -4,7 +4,7 @@ This repository is the canonical NLP layer of the Moenarch capability graph. Pro
 
 During normal development, the committed source-dependency declaration may replace registry packages with one exact `moenarch-foundation` revision. Distributed builds use released dependency coordinates. Committed package manifests must not depend on audio-analysis, visual-analysis, spatial-analysis, application repositories, another checkout, or moving Git branches.
 
-The current workspace is an extraction-era inventory rather than the target package graph. It still contains focused CLI/server/WASM packages, pairwise bridges, model-runtime glue, and per-capability Bun applications that the target architecture does not require. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is authoritative for durable capability boundaries and the bottom-up simplification order.
+The current workspace is an extraction-era inventory rather than the target package graph. It still contains focused WASM packages, pairwise bridges, model-runtime glue, and per-capability Bun applications that the target architecture does not require. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is authoritative for durable capability boundaries and the bottom-up simplification order.
 
 Important repository-level rules:
 

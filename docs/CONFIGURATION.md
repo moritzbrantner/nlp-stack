@@ -14,11 +14,9 @@ Every library takes its configuration as typed values from the caller. Environme
 
 `TextClassificationExecutionContext`, `QuestionAnsweringExecutionContext` and the options of `text-linguistics` read no variable: the caller passes the bundle directory, and the default is `.model-runtime` in the working directory.
 
-## Servers
+## Stanza sidecar
 
-Every `text-*-server` and `nlp-package-registry-server` binds `127.0.0.1:3000` by default. `--addr <host:port>` changes it; `text-index-server` takes the address as its first argument instead.
-
-The Stanza sidecar reads `NLP_STANZA_PORT` and `NLP_STANZA_MODEL_DIR`; its options are in [its README](../sidecars/stanza/README.md).
+The sidecar reads `NLP_STANZA_PORT` and `NLP_STANZA_MODEL_DIR`; its options are in [its README](../sidecars/stanza/README.md).
 
 ## Opt-in tests and evaluation
 

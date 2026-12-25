@@ -429,7 +429,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3"
 dependencies = [
  "clap_builder",
- "clap_derive",
 ]
 
 [[package]]
@@ -438,22 +437,8 @@ version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590"
 dependencies = [
- "anstream",
  "anstyle",
  "clap_lex",
- "strsim",
-]
-
-[[package]]
-name = "clap_derive"
-version = "4.6.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4c174f11f949b9ca8c60580925e282b9cbd5454750e506f08648b2038080cd7"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -2029,26 +2014,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moenarch-nlp-package-registry-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "moenarch-nlp-package-registry",
- "moenarch-runtime-core",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-nlp-package-registry-server"
-version = "0.1.0"
-dependencies = [
- "clap",
- "moenarch-nlp-package-registry",
- "moenarch-runtime-core",
- "serde_json",
-]
-
-[[package]]
 name = "moenarch-nlp-package-registry-wasm"
 version = "0.1.0"
 dependencies = [
@@ -2127,26 +2092,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moenarch-text-analysis-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-analysis",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-analysis-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-analysis",
- "serde_json",
-]
-
-[[package]]
 name = "moenarch-text-analysis-wasm"
 version = "0.1.1"
 dependencies = [
@@ -2179,26 +2124,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moenarch-text-classification-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-classification",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-classification-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-classification",
- "serde_json",
-]
-
-[[package]]
 name = "moenarch-text-classification-wasm"
 version = "0.1.1"
 dependencies = [
@@ -2223,26 +2148,6 @@ dependencies = [
  "unicode-casefold",
  "unicode-normalization",
  "unicode-segmentation",
-]
-
-[[package]]
-name = "moenarch-text-core-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-core",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-core-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-core",
- "serde_json",
 ]
 
 [[package]]
@@ -2281,26 +2186,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moenarch-text-embeddings-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-embeddings",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-embeddings-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-embeddings",
- "serde_json",
-]
-
-[[package]]
 name = "moenarch-text-embeddings-wasm"
 version = "0.1.1"
 dependencies = [
@@ -2325,16 +2210,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moenarch-text-generation-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-generation",
- "serde_json",
-]
-
-[[package]]
 name = "moenarch-text-generation-linguistics"
 version = "0.1.1"
 dependencies = [
@@ -2344,26 +2219,6 @@ dependencies = [
  "moenarch-text-generation",
  "moenarch-text-linguistics",
  "serde",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-generation-linguistics-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-generation-linguistics",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-generation-linguistics-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-generation-linguistics",
  "serde_json",
 ]
 
@@ -2378,16 +2233,6 @@ dependencies = [
  "serde-wasm-bindgen",
  "serde_json",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "moenarch-text-generation-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-generation",
- "serde_json",
 ]
 
 [[package]]
@@ -2420,24 +2265,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moenarch-text-index-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-index",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-index-server"
-version = "0.1.1"
-dependencies = [
- "moenarch-runtime-core",
- "moenarch-text-index",
-]
-
-[[package]]
 name = "moenarch-text-index-wasm"
 version = "0.1.1"
 dependencies = [
@@ -2459,26 +2286,6 @@ dependencies = [
  "moenarch-runtime-core",
  "moenarch-text-core",
  "serde",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-lexical-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-lexical",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-lexical-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-lexical",
  "serde_json",
 ]
 
@@ -2517,26 +2324,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moenarch-text-linguistics-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-linguistics",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-linguistics-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-linguistics",
- "serde_json",
-]
-
-[[package]]
 name = "moenarch-text-linguistics-wasm"
 version = "0.1.1"
 dependencies = [
@@ -2565,26 +2352,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokenizers",
-]
-
-[[package]]
-name = "moenarch-text-question-answering-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-question-answering",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-question-answering-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-question-answering",
- "serde_json",
 ]
 
 [[package]]
@@ -2619,26 +2386,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "moenarch-text-retrieval-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-retrieval",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-retrieval-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-retrieval",
- "serde_json",
-]
-
-[[package]]
 name = "moenarch-text-retrieval-wasm"
 version = "0.1.1"
 dependencies = [
@@ -2661,26 +2408,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.24",
-]
-
-[[package]]
-name = "moenarch-text-transcripts-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-transcripts",
- "serde_json",
-]
-
-[[package]]
-name = "moenarch-text-transcripts-server"
-version = "0.1.1"
-dependencies = [
- "clap",
- "moenarch-runtime-core",
- "moenarch-text-transcripts",
- "serde_json",
 ]
 
 [[package]]
