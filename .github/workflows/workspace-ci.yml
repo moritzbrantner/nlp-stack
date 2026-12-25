@@ -122,6 +122,12 @@ jobs:
         run: cargo test --workspace
       - name: Test no default features
         run: cargo test --workspace --no-default-features
+      - name: Test model features
+        run: |
+          cargo test --locked -p moenarch-text-embeddings --features onnx,candle
+          cargo test --locked -p moenarch-text-classification --features local-models
+          cargo test --locked -p moenarch-text-question-answering --features local-onnx
+          cargo test --locked -p moenarch-text-linguistics --features candle,model-bundles
       - name: Test external HNSW retrieval seam
         run: |
           cargo clippy -p moenarch-text-retrieval --all-targets --features hnsw -- -D warnings

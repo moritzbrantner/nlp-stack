@@ -56,7 +56,7 @@ class RepositoryBoundaryTests(unittest.TestCase):
 
     def test_adapter_must_wrap_a_workspace_library(self) -> None:
         ownership = copy.deepcopy(self.ownership)
-        adapter = next(record for record in ownership["packages"] if record["package_kind"] == "CLI")
+        adapter = next(record for record in ownership["packages"] if record["package_kind"] == "WASM")
         adapter["wrapped_library"] = "missing-library"
         self.assertTrue(any("invalid wrapped_library" in error for error in self.errors(ownership=ownership)))
 
