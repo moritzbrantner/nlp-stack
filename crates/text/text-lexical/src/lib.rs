@@ -460,13 +460,15 @@ pub fn character_ngrams(text: &str, n: usize) -> Result<Vec<String>> {
 
 /// Returns character ngram frequencies.
 pub fn character_ngram_frequencies(text: &str, n: usize) -> Result<Vec<NgramFrequency>> {
-    let ngrams = character_ngrams(text, n)?;
-    Ok(ngram_frequencies(
-        ngrams
-            .into_iter()
-            .map(|ngram| vec![ngram])
-            .collect::<Vec<_>>(),
-    ))
+    if n == 0 {
+        return Err(DetectError::InvalidArgument(
+            "ngram size must be greater than zero".to_string(),
+        ));
+    }
+    let chars: Vec<_> = text.chars().collect();
+    Ok(ngram_frequencies(&chars, n, |window| {
+        vec![window.iter().collect()]
+    }))
 }
 
 /// Returns token ngrams.
@@ -499,14 +501,7 @@ pub fn token_ngram_frequencies(
         .filter(|token| token.kind != TokenKind::Punctuation)
         .map(|token| token.normalized)
         .collect::<Vec<_>>();
-    if tokens.len() < n {
-        return Ok(Vec::new());
-    }
-    let ngrams = tokens
-        .windows(n)
-        .map(|window| window.to_vec())
-        .collect::<Vec<_>>();
-    Ok(ngram_frequencies(ngrams))
+    Ok(ngram_frequencies(&tokens, n, <[String]>::to_vec))
 }
 
 /// Returns character shingles.
@@ -542,7 +537,7 @@ where
     T: Ord,
 {
     let intersection_count = left.intersection(right).count();
-    let union_count = left.union(right).count();
+    let union_count = left.len() - intersection_count + right.len();
     let jaccard = if union_count == 0 {
         1.0
     } else {
@@ -669,7 +664,7 @@ pub fn diverse_extractive_summary(
     options: &ExtractiveSummaryOptions,
     diversity_weight: f32,
 ) -> Result<Vec<SummarySentence>> {
-    let mut candidates = extractive_summary(
+    let candidates = extractive_summary(
         text,
         &ExtractiveSummaryOptions {
             max_sentences: options
@@ -683,46 +678,60 @@ pub fn diverse_extractive_summary(
         return Ok(candidates);
     }
     let diversity_weight = diversity_weight.clamp(0.0, 1.0);
-    let mut selected = Vec::<SummarySentence>::new();
-    while selected.len() < options.max_sentences && !candidates.is_empty() {
-        let best_index = candidates
+    let processing = TextProcessingOptions::default();
+    let mut remaining = candidates
+        .into_iter()
+        .map(|sentence| {
+            let shingles = if options.max_sentences > 1 {
+                token_shingles(&sentence.text, 2, &processing)?
+            } else {
+                BTreeSet::new()
+            };
+            Ok((sentence, shingles, 0.0_f32))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut selected = Vec::with_capacity(options.max_sentences);
+    while selected.len() < options.max_sentences {
+        let best_index = remaining
             .iter()
             .enumerate()
-            .max_by(|(_, left), (_, right)| {
-                let left_score = mmr_score(
-                    left,
-                    &selected,
-                    diversity_weight,
-                    &TextProcessingOptions::default(),
-                );
-                let right_score = mmr_score(
-                    right,
-                    &selected,
-                    diversity_weight,
-                    &TextProcessingOptions::default(),
-                );
-                left_score
-                    .total_cmp(&right_score)
-                    .then_with(|| right.index.cmp(&left.index))
+            .map(|(index, (sentence, _, redundancy))| {
+                let score =
+                    (1.0 - diversity_weight) * sentence.score - diversity_weight * redundancy;
+                (index, score, sentence.index)
             })
-            .map(|(index, _)| index)
+            .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.2.cmp(&a.2)))
+            .map(|(index, _, _)| index)
             .unwrap_or(0);
-        selected.push(candidates.remove(best_index));
+        let (sentence, shingles, _) = remaining.swap_remove(best_index);
+        selected.push(sentence);
+        if selected.len() < options.max_sentences {
+            // Previous choices are already represented by the running maximum.
+            for (_, other, redundancy) in &mut remaining {
+                *redundancy = redundancy.max(shingle_jaccard_similarity(other, &shingles).jaccard);
+            }
+        }
     }
     selected.sort_by_key(|sentence| sentence.index);
     Ok(selected)
 }
 
-fn ngram_frequencies(ngrams: Vec<Vec<String>>) -> Vec<NgramFrequency> {
-    let total = ngrams.len().max(1) as f32;
-    let mut counts = BTreeMap::<Vec<String>, usize>::new();
-    for ngram in ngrams {
-        *counts.entry(ngram).or_insert(0) += 1;
+fn ngram_frequencies<T: Ord>(
+    input: &[T],
+    n: usize,
+    terms: impl Fn(&[T]) -> Vec<String>,
+) -> Vec<NgramFrequency> {
+    // All windows borrow one input. Only distinct output terms need ownership.
+    let windows = input.windows(n);
+    let total = windows.len().max(1) as f32;
+    let mut counts = BTreeMap::new();
+    for window in windows {
+        *counts.entry(window).or_insert(0) += 1;
     }
     let mut frequencies = counts
         .into_iter()
-        .map(|(terms, count)| NgramFrequency {
-            terms,
+        .map(|(window, count)| NgramFrequency {
+            terms: terms(window),
             count,
             frequency: count as f32 / total,
         })
@@ -734,23 +743,6 @@ fn ngram_frequencies(ngrams: Vec<Vec<String>>) -> Vec<NgramFrequency> {
             .then_with(|| left.terms.cmp(&right.terms))
     });
     frequencies
-}
-
-fn mmr_score(
-    candidate: &SummarySentence,
-    selected: &[SummarySentence],
-    diversity_weight: f32,
-    options: &TextProcessingOptions,
-) -> f32 {
-    let redundancy = selected
-        .iter()
-        .map(|sentence| {
-            token_shingle_similarity(&candidate.text, &sentence.text, 2, options)
-                .map(|similarity| similarity.jaccard)
-                .unwrap_or(0.0)
-        })
-        .fold(0.0_f32, f32::max);
-    (1.0 - diversity_weight) * candidate.score - diversity_weight * redundancy
 }
 
 fn stem_english(term: &str) -> String {
@@ -839,6 +831,79 @@ mod tests {
         assert!(phrases
             .iter()
             .any(|phrase| phrase.text.contains("video analysis")));
+    }
+
+    #[test]
+    fn diverse_summary_matches_recomputing_every_selected_pair() {
+        let text = "Blue red green. Blue red green. Yellow red blue. Yellow green blue. Red blue green. Green yellow red. Blue yellow green.";
+        for limit in [1, 2, 4] {
+            let options = ExtractiveSummaryOptions {
+                max_sentences: limit,
+                ..Default::default()
+            };
+            for weight in [0.0, 0.4, 1.0] {
+                let mut candidates = extractive_summary(
+                    text,
+                    &ExtractiveSummaryOptions {
+                        max_sentences: limit * 4,
+                        ..options.clone()
+                    },
+                )
+                .unwrap();
+                let mut expected = Vec::<SummarySentence>::new();
+                while expected.len() < limit {
+                    let score = |candidate: &SummarySentence| {
+                        let penalty = expected
+                            .iter()
+                            .map(|chosen| {
+                                token_shingle_similarity(
+                                    &candidate.text,
+                                    &chosen.text,
+                                    2,
+                                    &Default::default(),
+                                )
+                                .unwrap()
+                                .jaccard
+                            })
+                            .fold(0.0_f32, f32::max);
+                        (1.0 - weight) * candidate.score - weight * penalty
+                    };
+                    let (best, _) = candidates
+                        .iter()
+                        .enumerate()
+                        .max_by(|(_, a), (_, b)| {
+                            score(a)
+                                .total_cmp(&score(b))
+                                .then_with(|| b.index.cmp(&a.index))
+                        })
+                        .unwrap();
+                    expected.push(candidates.remove(best));
+                }
+                expected.sort_by_key(|sentence| sentence.index);
+                assert_eq!(
+                    diverse_extractive_summary(text, &options, weight).unwrap(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn materializes_terms_once_per_distinct_window() {
+        let calls = std::cell::Cell::new(0);
+        let result = ngram_frequencies(&['é', '猫', 'é', '猫', 'é'], 2, |window| {
+            calls.set(calls.get() + 1);
+            vec![window.iter().collect()]
+        });
+        assert_eq!(calls.get(), 2);
+        assert_eq!(result, character_ngram_frequencies("é猫é猫é", 2).unwrap());
+        assert_eq!(result[0].terms, ["é猫"]);
+        assert_eq!(result[1].frequency, 0.5);
+        assert!(character_ngram_frequencies("猫", 2).unwrap().is_empty());
+        assert!(character_ngram_frequencies("", 0).is_err());
+        assert!(token_ngram_frequencies("a", 2, &Default::default())
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
