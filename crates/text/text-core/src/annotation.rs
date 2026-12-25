@@ -173,6 +173,56 @@ pub fn build_annotation_graph(text: &str, options: &TextProcessingOptions) -> Te
     build_annotation_graph_from_parts(text, &tokens, &sentences, &paragraphs)
 }
 
+// The public parts API also accepts caller-supplied spans. Binary search
+// is valid only when both endpoint sequences are nondecreasing.
+struct SpanLookup<'a, T> {
+    items: &'a [T],
+    span: fn(&T) -> TextSpan,
+    ordered: bool,
+}
+
+impl<'a, T> SpanLookup<'a, T> {
+    fn new(items: &'a [T], span: fn(&T) -> TextSpan) -> Self {
+        let ordered = items.is_sorted_by(|left, right| {
+            let (a, b) = (span(left), span(right));
+            a.byte_start <= b.byte_start && a.byte_end <= b.byte_end
+        });
+        Self {
+            items,
+            span,
+            ordered,
+        }
+    }
+
+    fn members(&self, outer: TextSpan) -> impl Iterator<Item = usize> + '_ {
+        let range = if self.ordered {
+            let start = self
+                .items
+                .partition_point(|item| (self.span)(item).byte_start < outer.byte_start);
+            let end = self
+                .items
+                .partition_point(|item| (self.span)(item).byte_end <= outer.byte_end);
+            start..end
+        } else {
+            0..self.items.len()
+        };
+        range.filter(move |&i| self.ordered || span_is_inside((self.span)(&self.items[i]), outer))
+    }
+
+    fn parent(&self, inner: TextSpan) -> Option<usize> {
+        if self.ordered {
+            let i = self
+                .items
+                .partition_point(|item| (self.span)(item).byte_end < inner.byte_end);
+            let outer = (self.span)(self.items.get(i)?);
+            return span_is_inside(inner, outer).then_some(i);
+        }
+        self.items
+            .iter()
+            .position(|item| span_is_inside(inner, (self.span)(item)))
+    }
+}
+
 /// Builds annotation graph from parts.
 pub fn build_annotation_graph_from_parts(
     text: &str,
@@ -184,26 +234,25 @@ pub fn build_annotation_graph_from_parts(
     let sentence_id_offset = tokens.len();
     let paragraph_id_offset = tokens.len() + sentences.len();
 
+    let token_spans = SpanLookup::new(tokens, |t| t.span);
+    let sentence_spans = SpanLookup::new(sentences, |s| s.span);
+    let paragraph_spans = SpanLookup::new(paragraphs, |p| p.span);
+
     let annotated_paragraphs = paragraphs
         .iter()
         .enumerate()
         .map(|(index, paragraph)| {
             let id = AnnotationId(paragraph_id_offset + index);
-            let sentence_indices = sentences
-                .iter()
-                .enumerate()
-                .filter(|(_, sentence)| span_is_inside(sentence.span, paragraph.span))
-                .map(|(sentence_index, _)| sentence_index)
+            let sentence_ids = sentence_spans
+                .members(paragraph.span)
+                .map(|index| AnnotationId(sentence_id_offset + index))
                 .collect::<Vec<_>>();
-            let sentence_ids = sentence_indices
-                .iter()
-                .map(|sentence_index| AnnotationId(sentence_id_offset + sentence_index))
-                .collect::<Vec<_>>();
-            let sentence_start = sentence_indices.first().copied().unwrap_or(sentences.len());
-            let sentence_end = sentence_indices
+            let sentence_start = sentence_ids
+                .first()
+                .map_or(sentences.len(), |id| id.0 - sentence_id_offset);
+            let sentence_end = sentence_ids
                 .last()
-                .map(|index| index + 1)
-                .unwrap_or(sentence_start);
+                .map_or(sentence_start, |id| id.0 - sentence_id_offset + 1);
 
             AnnotatedParagraph {
                 id,
@@ -224,16 +273,13 @@ pub fn build_annotation_graph_from_parts(
         .enumerate()
         .map(|(sentence_index, sentence)| {
             let id = AnnotationId(sentence_id_offset + sentence_index);
-            let token_indices = tokens
-                .iter()
-                .enumerate()
-                .filter(|(_, token)| span_is_inside(token.span, sentence.span))
-                .map(|(index, _)| index)
+            let token_ids = token_spans
+                .members(sentence.span)
+                .map(|index| AnnotationId(token_id_offset + index))
                 .collect::<Vec<_>>();
-            let paragraph_id = annotated_paragraphs
-                .iter()
-                .find(|paragraph| span_is_inside(sentence.span, paragraph.span.span))
-                .map(|paragraph| paragraph.id);
+            let paragraph_id = paragraph_spans
+                .parent(sentence.span)
+                .map(|i| annotated_paragraphs[i].id);
             AnnotatedSentence {
                 id,
                 span: TextSpanRef {
@@ -241,15 +287,13 @@ pub fn build_annotation_graph_from_parts(
                     span: sentence.span,
                 },
                 text: sentence.text.clone(),
-                token_start: token_indices.first().copied().unwrap_or(tokens.len()),
-                token_end: token_indices
+                token_start: token_ids
+                    .first()
+                    .map_or(tokens.len(), |id| id.0 - token_id_offset),
+                token_end: token_ids
                     .last()
-                    .map(|index| index + 1)
-                    .unwrap_or(tokens.len()),
-                token_ids: token_indices
-                    .into_iter()
-                    .map(|index| AnnotationId(token_id_offset + index))
-                    .collect(),
+                    .map_or(tokens.len(), |id| id.0 - token_id_offset + 1),
+                token_ids,
                 paragraph_id,
             }
         })
@@ -260,15 +304,13 @@ pub fn build_annotation_graph_from_parts(
         .enumerate()
         .map(|(token_index, token)| {
             let id = AnnotationId(token_id_offset + token_index);
-            let sentence_id = annotated_sentences
-                .iter()
-                .find(|sentence| span_is_inside(token.span, sentence.span.span))
-                .map(|sentence| sentence.id)
+            let sentence_id = sentence_spans
+                .parent(token.span)
+                .map(|i| annotated_sentences[i].id)
                 .unwrap_or(AnnotationId(sentence_id_offset));
-            let paragraph_id = annotated_paragraphs
-                .iter()
-                .find(|paragraph| span_is_inside(token.span, paragraph.span.span))
-                .map(|paragraph| paragraph.id);
+            let paragraph_id = paragraph_spans
+                .parent(token.span)
+                .map(|i| annotated_paragraphs[i].id);
             CanonicalToken {
                 id,
                 span: TextSpanRef {
@@ -297,6 +339,33 @@ pub fn build_annotation_graph_from_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn span_lookup_matches_linear_containment_even_for_unsorted_parts() {
+        let span = |byte_start, byte_end| TextSpan {
+            byte_start,
+            byte_end,
+        };
+        for parts in [
+            vec![],
+            vec![span(0, 3), span(1, 3), span(2, 5), span(5, 5)],
+            vec![span(0, 7), span(1, 3), span(4, 5)],
+            vec![span(4, 6), span(0, 2), span(3, 5)],
+        ] {
+            let lookup = SpanLookup::new(&parts, |part| *part);
+            for start in 0..=8 {
+                for end in start..=8 {
+                    let query = span(start, end);
+                    let members = (0..parts.len()).filter(|&i| span_is_inside(parts[i], query));
+                    assert!(lookup.members(query).eq(members));
+                    assert_eq!(
+                        lookup.parent(query),
+                        parts.iter().position(|&p| span_is_inside(query, p))
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn builds_annotation_graph_with_stable_cross_references() {
