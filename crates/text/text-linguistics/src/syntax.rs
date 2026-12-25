@@ -288,19 +288,55 @@ pub(crate) fn sentence_token_ranges(
     sentences: &[Sentence],
     tokens: &[Token],
 ) -> Vec<(usize, usize)> {
+    let ordered = tokens.is_sorted_by(|a, b| a.span.byte_start <= b.span.byte_start);
     sentences
         .iter()
         .map(|sentence| {
-            let start = tokens
+            let start = if ordered {
+                tokens.partition_point(|token| token.span.byte_start < sentence.span.byte_start)
+            } else {
+                tokens
+                    .iter()
+                    .position(|token| token.span.byte_start >= sentence.span.byte_start)
+                    .unwrap_or(tokens.len())
+            };
+            let count = tokens[start..]
                 .iter()
-                .position(|token| token.span.byte_start >= sentence.span.byte_start)
-                .unwrap_or(tokens.len());
-            let end = tokens[start..]
-                .iter()
-                .position(|token| token.span.byte_end > sentence.span.byte_end)
-                .map(|offset| start + offset)
-                .unwrap_or(tokens.len());
-            (start, end.max(start))
+                .take_while(|token| token.span.byte_end <= sentence.span.byte_end)
+                .count();
+            (start, start + count)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use text_core::{split_sentence_spans, tokenize, TextProcessingOptions};
+
+    #[test]
+    fn sentence_ranges_preserve_the_first_matching_run() {
+        let text = "Grüße aus Wien. Berlin wartet. Paris aussi.";
+        let options = TextProcessingOptions::default();
+        let sentences = split_sentence_spans(text, &options);
+        let mut tokens = tokenize(text, &options);
+        assert!(sentences.len() > 1);
+        for _ in 0..2 {
+            let ranges = sentence_token_ranges(&sentences, &tokens);
+            for (sentence, range) in sentences.iter().zip(ranges) {
+                let mut start = 0;
+                while start < tokens.len()
+                    && tokens[start].span.byte_start < sentence.span.byte_start
+                {
+                    start += 1;
+                }
+                let mut end = start;
+                while end < tokens.len() && tokens[end].span.byte_end <= sentence.span.byte_end {
+                    end += 1;
+                }
+                assert_eq!(range, (start, end));
+            }
+            tokens.reverse();
+        }
+    }
 }

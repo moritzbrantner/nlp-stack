@@ -1799,12 +1799,11 @@ fn run_ud_model<'a>(
     let language = source.preset.language();
     let groups = routed.iter().map(|&sentence_index| {
         let sentence = &sentences[sentence_index];
-        let members = (0..tokens.len())
-            .filter(|&index| {
-                let start = tokens[index].span.byte_start;
-                start >= sentence.span.byte_start && start < sentence.span.byte_end
-            })
-            .collect::<Vec<_>>();
+        // Model input comes from tokenization in source order. Membership
+        // depends on the token start, including tokens crossing the end.
+        let start = tokens.partition_point(|t| t.span.byte_start < sentence.span.byte_start);
+        let end = tokens.partition_point(|t| t.span.byte_start < sentence.span.byte_end);
+        let members = (start..end).collect::<Vec<_>>();
         (sentence_index, members)
     });
 
