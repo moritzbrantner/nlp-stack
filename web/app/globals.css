@@ -35,5 +35,15 @@ body {
 }
 
 ::selection {
-  background: var(--color-accent-soft);
+  background: #bfdbfe;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Focus moves here when a result is ready; the heading itself is no control. */
+h2[tabindex="-1"]:focus {
+  outline: none;
 }

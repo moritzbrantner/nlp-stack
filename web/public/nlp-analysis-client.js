@@ -20,6 +20,10 @@ export function createAnalysisWorkerRuntime() {
       if (worker !== instance) return;
       const task = pending.get(data?.id);
       if (!task) return;
+      if (data.progress) {
+        task.progress(data.progress);
+        return;
+      }
       task.finish(data.error ? new Error(data.error) : null, data.value);
     });
     instance.addEventListener("error", (event) => {
@@ -31,7 +35,7 @@ export function createAnalysisWorkerRuntime() {
     return instance;
   }
 
-  function call(method, request, signal) {
+  function call(method, request, { signal, onProgress } = {}) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         reject(new DOMException("Analysis cancelled.", "AbortError"));
@@ -40,9 +44,16 @@ export function createAnalysisWorkerRuntime() {
       if (method === "runOperation") assertAnalysisTextBudget(request);
       const id = ++sequence;
       const abort = () => reset(new DOMException("Analysis cancelled.", "AbortError"));
-      // Bounds worker startup, queued work and operations that never reply.
-      const timer = setTimeout(() => reset(new Error("Analysis exceeded 60 seconds. Choose a shorter passage or fewer documents.")), 60_000);
+      // Bounds worker startup, queued work and operations that never reply. A model download
+      // or a long text may take longer, as long as it keeps reporting progress.
+      const startTimer = () => setTimeout(() => reset(new Error("The analysis made no progress for 60 seconds. Try again, or choose a shorter passage or fewer documents.")), 60_000);
+      let timer = startTimer();
       pending.set(id, {
+        progress(value) {
+          clearTimeout(timer);
+          timer = startTimer();
+          onProgress?.(value);
+        },
         finish(error, value) {
           clearTimeout(timer);
           signal?.removeEventListener("abort", abort);
@@ -63,6 +74,6 @@ export function createAnalysisWorkerRuntime() {
   return {
     dispose: () => reset(new DOMException("Analysis cancelled.", "AbortError")),
     packageSurface: () => call("packageSurface"),
-    runOperation: (request, { signal } = {}) => call("runOperation", request, signal),
+    runOperation: (request, options) => call("runOperation", request, options),
   };
 }

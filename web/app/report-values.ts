@@ -50,6 +50,17 @@ export function formatPercent(value: unknown): string {
     : "—";
 }
 
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+/** `de` becomes `German`; a code without a name stays a code. */
+export function plainLanguageName(code: string): string {
+  try {
+    return languageNames.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
 export function documentId(sourceLabel: string): string {
   return sourceLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 64) || "browser-text";
 }

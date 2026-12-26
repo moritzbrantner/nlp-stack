@@ -3,13 +3,55 @@ import { assertAnalysisTextBudget, assertAnalysisSentenceBudget } from "./nlp-an
 import { createBrowserNer } from "./ner/browser-ner.js";
 
 const semanticEmbeddingModel = "onnx-community/all-MiniLM-L6-v2-ONNX";
-const semanticModelAttemptTimeoutMs = 10_000;
-const semanticEmbeddingBatchSize = 32;
-const namedEntityModelAttemptTimeoutMs = 45_000;
+// Model work stops when it has reported nothing for this long. A slow download that still
+// moves is not a failure.
+const modelSilenceTimeoutMs = 45_000;
+// A batch is padded to its longest text, so small batches of similar length finish sooner.
+const semanticEmbeddingBatchSize = 8;
+const namedEntityBatchSize = 16;
+const maxCachedVectors = 2048;
 let semanticWorkerInstance = null;
 let semanticWorkerRequestSequence = 0;
 const pendingSemanticWorkerRequests = new Map();
 const browserNer = createBrowserNer();
+// Vectors of this session's texts: the semantic map and corpus themes embed a text once.
+const embeddingCache = { modelName: null, dimensions: null, vectors: new Map() };
+
+/** Calls `onSilence` once `touch` was not called for `modelSilenceTimeoutMs`. */
+function silenceTimer(onSilence) {
+  let timer = setTimeout(onSilence, modelSilenceTimeoutMs);
+  return {
+    touch() {
+      clearTimeout(timer);
+      timer = setTimeout(onSilence, modelSilenceTimeoutMs);
+    },
+    stop: () => clearTimeout(timer),
+  };
+}
+
+/**
+ * Turns Transformers.js per-file events into `{ kind: "download", loadedBytes, totalBytes }`,
+ * at most one per 150 ms, and calls `touch` for every event.
+ */
+function downloadProgress(touch, onProgress) {
+  const files = new Map();
+  let reportedAt = 0;
+  return (detail) => {
+    touch();
+    if (detail?.status !== "progress" || !(detail.total > 0)) return;
+    files.set(detail.file, detail);
+    const now = Date.now();
+    if (now - reportedAt < 150 && detail.loaded < detail.total) return;
+    reportedAt = now;
+    let loadedBytes = 0;
+    let totalBytes = 0;
+    for (const file of files.values()) {
+      loadedBytes += file.loaded;
+      totalBytes += file.total;
+    }
+    onProgress?.({ kind: "download", loadedBytes, totalBytes });
+  };
+}
 
 function fromWasmValue(value) {
   if (value instanceof Map) {
@@ -87,6 +129,10 @@ function semanticWorker() {
     if (!pending) {
       return;
     }
+    if (event.data?.progress) {
+      pending.onDownload(event.data.progress);
+      return;
+    }
     pendingSemanticWorkerRequests.delete(id);
     if (event.data?.error) {
       pending.reject(new Error(event.data.error));
@@ -100,9 +146,9 @@ function semanticWorker() {
   return worker;
 }
 
-function requestSemanticEmbeddings(texts) {
+function requestSemanticEmbeddings(texts, onDownload) {
   const id = ++semanticWorkerRequestSequence;
-  const promise = new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     let worker;
     try {
       worker = semanticWorker();
@@ -111,7 +157,7 @@ function requestSemanticEmbeddings(texts) {
       return;
     }
 
-    pendingSemanticWorkerRequests.set(id, { resolve, reject });
+    pendingSemanticWorkerRequests.set(id, { resolve, reject, onDownload });
     try {
       worker.postMessage({ id, texts });
     } catch (error) {
@@ -119,7 +165,6 @@ function requestSemanticEmbeddings(texts) {
       reject(semanticWorkerError(error));
     }
   });
-  return { id, promise };
 }
 
 /**
@@ -143,7 +188,7 @@ function sentenceLanguages(documentResult, sentences, languageHint) {
  * languages are reported as such without loading the model; sentences with an
  * undecided language are not labelled.
  */
-async function modelNamedEntities(documentResult, input) {
+async function modelNamedEntities(documentResult, input, onProgress) {
   const sentences = Array.isArray(documentResult?.core?.sentences) ? documentResult.core.sentences : [];
   const languages = sentenceLanguages(documentResult, sentences, input?.languageHint);
   const groups = new Map();
@@ -157,13 +202,28 @@ async function modelNamedEntities(documentResult, input) {
   });
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => {
-    controller.abort(new Error(`Named entity model attempt exceeded ${namedEntityModelAttemptTimeoutMs}ms.`));
-  }, namedEntityModelAttemptTimeoutMs);
+  const silence = silenceTimer(() => {
+    controller.abort(new Error(`The named entity model did not respond for ${modelSilenceTimeoutMs / 1000} seconds.`));
+  });
+  const onDownload = downloadProgress(silence.touch, onProgress);
+  const batches = [];
+  for (const [language, segments] of groups) {
+    for (let offset = 0; offset < segments.length; offset += namedEntityBatchSize) {
+      batches.push({ language, segments: segments.slice(offset, offset + namedEntityBatchSize) });
+    }
+  }
+  const total = batches.reduce((sum, batch) => sum + batch.segments.length, 0);
+  let done = 0;
   const entities = [];
   try {
-    for (const [language, segments] of groups) {
-      const result = await browserNer.analyze({ language, segments }, { signal: controller.signal });
+    for (const { language, segments } of batches) {
+      const result = await browserNer.analyze(
+        { language, segments },
+        { signal: controller.signal, onProgress: ({ detail }) => onDownload(detail) },
+      );
+      silence.touch();
+      done += segments.length;
+      onProgress?.({ kind: "sentences", done, total });
       for (const segment of result.segments) {
         Object.assign(sentenceReports[segment.id], {
           status: result.status,
@@ -183,7 +243,7 @@ async function modelNamedEntities(documentResult, input) {
       }
     }
   } finally {
-    clearTimeout(timeoutId);
+    silence.stop();
   }
   entities.sort((left, right) => left.span.byte_start - right.span.byte_start);
   const { model } = browserNer.capabilities();
@@ -198,89 +258,71 @@ async function modelNamedEntities(documentResult, input) {
   };
 }
 
-async function runModelBackedDocumentAnalysis(wasm, request) {
+async function runModelBackedDocumentAnalysis(wasm, request, onProgress) {
   const response = fromWasmValue(wasm.runOperation(request));
   const result = surfaceResult(response);
-  const namedEntities = await modelNamedEntities(result, request?.input);
+  const namedEntities = await modelNamedEntities(result, request?.input, onProgress);
   result.namedEntities = namedEntities.entities;
   result.namedEntityModel = namedEntities.model;
   return response;
 }
 
-function semanticModelDeadlineError() {
-  return new Error(`Semantic model attempt exceeded ${semanticModelAttemptTimeoutMs}ms.`);
-}
-
-async function withinModelAttemptDeadline(request, timeoutMs = semanticModelAttemptTimeoutMs) {
-  let timeoutId;
-  const boundedTimeoutMs = Math.max(1, Math.min(timeoutMs, semanticModelAttemptTimeoutMs));
-  const deadline = new Promise((_, reject) => {
-    timeoutId = setTimeout(() => {
-      const failure = semanticModelDeadlineError();
-      resetSemanticWorker(failure);
-      reject(failure);
-    }, boundedTimeoutMs);
-  });
-  try {
-    return await Promise.race([request.promise, deadline]);
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-async function modelEmbeddingEvidence(texts) {
+async function modelEmbeddingEvidence(texts, onProgress) {
   if (!Array.isArray(texts) || texts.length === 0) {
     throw new Error("Semantic model analysis requires at least one text unit.");
   }
 
-  const deadlineAt = Date.now() + semanticModelAttemptTimeoutMs;
-  const vectors = [];
-  let dimensions = null;
-  let modelName = null;
+  const cache = embeddingCache;
+  if (cache.vectors.size + texts.length > maxCachedVectors) {
+    cache.vectors.clear();
+  }
+  const missing = Array.from(new Set(texts))
+    .filter((text) => !cache.vectors.has(text))
+    .sort((left, right) => left.length - right.length);
+  const silence = silenceTimer(() => {
+    resetSemanticWorker(new Error(`The semantic model did not respond for ${modelSilenceTimeoutMs / 1000} seconds.`));
+  });
+  const onDownload = downloadProgress(silence.touch, onProgress);
 
-  for (let offset = 0; offset < texts.length; offset += semanticEmbeddingBatchSize) {
-    const remainingMs = deadlineAt - Date.now();
-    if (remainingMs <= 0) {
-      const failure = semanticModelDeadlineError();
-      resetSemanticWorker(failure);
-      throw failure;
-    }
+  try {
+    for (let offset = 0; offset < missing.length; offset += semanticEmbeddingBatchSize) {
+      const batchTexts = missing.slice(offset, offset + semanticEmbeddingBatchSize);
+      const modelResult = await requestSemanticEmbeddings(batchTexts, onDownload);
+      silence.touch();
+      const batchVectors = modelResult?.vectors;
+      const batchDimensions = modelResult?.dimensions;
+      const batchModelName = modelResult?.modelName || semanticEmbeddingModel;
+      if (
+        !Array.isArray(batchVectors)
+        || batchVectors.length !== batchTexts.length
+        || !Array.isArray(batchVectors[0])
+        || !Number.isInteger(batchDimensions)
+        || batchDimensions <= 0
+        || batchVectors.some((vector) => !Array.isArray(vector) || vector.length !== batchDimensions)
+      ) {
+        throw new Error(`Hugging Face semantic model ${semanticEmbeddingModel} returned an unexpected embedding shape.`);
+      }
+      if (cache.dimensions !== null && cache.dimensions !== batchDimensions) {
+        throw new Error(`Hugging Face semantic model ${semanticEmbeddingModel} changed embedding dimensions between batches.`);
+      }
+      if (cache.modelName !== null && cache.modelName !== batchModelName) {
+        throw new Error(`Hugging Face semantic model identity changed between embedding batches.`);
+      }
 
-    const batchTexts = texts.slice(offset, offset + semanticEmbeddingBatchSize);
-    const modelResult = await withinModelAttemptDeadline(
-      requestSemanticEmbeddings(batchTexts),
-      remainingMs,
-    );
-    const batchVectors = modelResult?.vectors;
-    const batchDimensions = modelResult?.dimensions;
-    const batchModelName = modelResult?.modelName || semanticEmbeddingModel;
-    if (
-      !Array.isArray(batchVectors)
-      || batchVectors.length !== batchTexts.length
-      || !Array.isArray(batchVectors[0])
-      || !Number.isInteger(batchDimensions)
-      || batchDimensions <= 0
-      || batchVectors.some((vector) => !Array.isArray(vector) || vector.length !== batchDimensions)
-    ) {
-      throw new Error(`Hugging Face semantic model ${semanticEmbeddingModel} returned an unexpected embedding shape.`);
+      cache.dimensions = batchDimensions;
+      cache.modelName = batchModelName;
+      batchTexts.forEach((text, index) => cache.vectors.set(text, batchVectors[index]));
+      onProgress?.({ kind: "sentences", done: offset + batchTexts.length, total: missing.length });
     }
-    if (dimensions !== null && dimensions !== batchDimensions) {
-      throw new Error(`Hugging Face semantic model ${semanticEmbeddingModel} changed embedding dimensions between batches.`);
-    }
-    if (modelName !== null && modelName !== batchModelName) {
-      throw new Error(`Hugging Face semantic model identity changed between embedding batches.`);
-    }
-
-    dimensions = batchDimensions;
-    modelName = batchModelName;
-    vectors.push(...batchVectors);
+  } finally {
+    silence.stop();
   }
 
   return {
-    importedEmbeddings: texts.map((text, index) => ({ text, vector: vectors[index] })),
+    importedEmbeddings: texts.map((text) => ({ text, vector: cache.vectors.get(text) })),
     embeddingModel: {
-      name: modelName || semanticEmbeddingModel,
-      dimensions,
+      name: cache.modelName,
+      dimensions: cache.dimensions,
       maxTokens: 256,
     },
   };
@@ -306,9 +348,9 @@ function documentSemanticUnits(wasm, id, text) {
   };
 }
 
-async function computeModelBackedSemanticMap(wasm, request, texts) {
+async function computeModelBackedSemanticMap(wasm, request, texts, onProgress) {
   const input = request?.input ?? {};
-  const evidence = await modelEmbeddingEvidence(texts);
+  const evidence = await modelEmbeddingEvidence(texts, onProgress);
 
   return fromWasmValue(
     wasm.runOperation({
@@ -321,7 +363,7 @@ async function computeModelBackedSemanticMap(wasm, request, texts) {
   );
 }
 
-async function runModelBackedSemanticMap(wasm, request) {
+async function runModelBackedSemanticMap(wasm, request, onProgress) {
   const input = request?.input ?? {};
   const text = typeof input.text === "string" ? input.text : "";
   const units = text.trim() ? documentSemanticUnits(wasm, input.id ?? "semantic-doc", text) : null;
@@ -330,7 +372,7 @@ async function runModelBackedSemanticMap(wasm, request) {
     return fromWasmValue(wasm.runOperation(request));
   }
 
-  return computeModelBackedSemanticMap(wasm, request, units.texts);
+  return computeModelBackedSemanticMap(wasm, request, units.texts, onProgress);
 }
 
 function validSemanticCorpusItems(input) {
@@ -354,9 +396,9 @@ function validSemanticCorpusItems(input) {
   return items;
 }
 
-async function computeModelBackedSemanticCorpus(wasm, request, texts) {
+async function computeModelBackedSemanticCorpus(wasm, request, texts, onProgress) {
   const input = request?.input ?? {};
-  const evidence = await modelEmbeddingEvidence(texts);
+  const evidence = await modelEmbeddingEvidence(texts, onProgress);
 
   return fromWasmValue(
     wasm.runOperation({
@@ -369,7 +411,7 @@ async function computeModelBackedSemanticCorpus(wasm, request, texts) {
   );
 }
 
-async function runModelBackedSemanticCorpus(wasm, request) {
+async function runModelBackedSemanticCorpus(wasm, request, onProgress) {
   const input = request?.input ?? {};
   const items = validSemanticCorpusItems(input);
   let sentenceCount = 0;
@@ -385,13 +427,13 @@ async function runModelBackedSemanticCorpus(wasm, request) {
     return fromWasmValue(wasm.runOperation(request));
   }
 
-  return computeModelBackedSemanticCorpus(wasm, request, Array.from(texts));
+  return computeModelBackedSemanticCorpus(wasm, request, Array.from(texts), onProgress);
 }
 
 export function createTextAnalysisRuntime(wasm, coreWasm) {
   return {
     packageSurface: () => fromWasmValue(wasm.packageSurface()),
-    runOperation: async (request) => {
+    runOperation: async (request, { onProgress } = {}) => {
       assertAnalysisTextBudget(request);
       const input = request?.input;
       const texts = request?.operation === "analysis.semantic-corpus" && Array.isArray(input?.items)
@@ -408,13 +450,13 @@ export function createTextAnalysisRuntime(wasm, coreWasm) {
         assertAnalysisSentenceBudget(sentenceCount);
       }
       if (request?.operation === "analysis.document" && input?.namedEntities?.mode === "huggingFace") {
-        return runModelBackedDocumentAnalysis(wasm, request);
+        return runModelBackedDocumentAnalysis(wasm, request, onProgress);
       }
       if (request?.operation === "analysis.semantic-map") {
-        return runModelBackedSemanticMap(wasm, request);
+        return runModelBackedSemanticMap(wasm, request, onProgress);
       }
       if (request?.operation === "analysis.semantic-corpus") {
-        return runModelBackedSemanticCorpus(wasm, request);
+        return runModelBackedSemanticCorpus(wasm, request, onProgress);
       }
       return fromWasmValue(wasm.runOperation(request));
     },

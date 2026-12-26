@@ -78,6 +78,22 @@ it("bounds a worker that never replies", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("passes progress on and keeps waiting while a worker reports it", async () => {
+  vi.useFakeTimers();
+  const runtime = createAnalysisWorkerRuntime();
+  const onProgress = vi.fn();
+  const task = runtime.runOperation(request, { onProgress });
+  const progress = { kind: "download", loadedBytes: 1, totalBytes: 2 };
+  const { id } = workers[0].requests[0];
+  await vi.advanceTimersByTimeAsync(50_000);
+  workers[0].reply({ id, progress });
+  await vi.advanceTimersByTimeAsync(50_000);
+  workers[0].reply({ id, value: "slow" });
+  await expect(task).resolves.toBe("slow");
+  expect(onProgress).toHaveBeenCalledExactlyOnceWith(progress);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("propagates operation errors without discarding successful replies", async () => {
   const runtime = createAnalysisWorkerRuntime();
   const failure = expect(runtime.runOperation(request)).rejects.toThrow("Invalid input");

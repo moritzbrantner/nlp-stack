@@ -4,44 +4,31 @@ import { TextAnalysisStudio } from "./TextAnalysisStudio";
 
 export default function Home() {
   return (
-    <main>
+    <>
       <StackIntro />
-      <div className="mx-auto max-w-6xl space-y-10 px-5 py-10 sm:px-8 sm:py-14">
-        <section aria-labelledby="browser-demo-heading">
-          <div className="mb-6 max-w-3xl">
-            <p className="text-sm font-semibold uppercase tracking-[0.12em] text-accent">Browser analysis workbench</p>
-            <h2 id="browser-demo-heading" className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-              Text analysis studio
-            </h2>
-            <p className="mt-3 text-base leading-7 text-muted">
-              Start from a curated example, paste text directly, upload one document for document analysis, or select several files together for cross-source corpus themes. Text-bearing files are parsed locally, with OCR available for scanned PDFs and images before Rust/Wasm produces the analysis evidence.
-            </p>
-          </div>
-          <TextAnalysisStudio />
-        </section>
+      <main className="mx-auto max-w-6xl px-5 py-6 sm:px-8 sm:py-8">
+        <TextAnalysisStudio />
 
-        <section className="border-t border-line pt-8" aria-labelledby="corpus-baseline-heading">
-          <div className="mb-6 max-w-3xl">
-            <p className="text-sm font-semibold uppercase tracking-[0.12em] text-accent">Reusable evaluation input</p>
-            <h2 id="corpus-baseline-heading" className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-              Corpus baseline export
-            </h2>
-            <p className="mt-3 text-base leading-7 text-muted">
-              Collect documents and pasted text into a portable baseline that contains the source text, provenance, semantic-corpus analysis options, and Rust/Wasm semantic evidence. The exported JSON is versioned and omits generated timestamps so the same inputs can be compared or checked into a downstream evaluation workflow.
+        <details className="mt-14 rounded-lg border border-line px-4 sm:px-6">
+          <summary className="flex min-h-14 cursor-pointer items-center text-base font-semibold text-ink">
+            For developers: export a set of texts as test data
+          </summary>
+          <div className="pb-6">
+            <h2 id="corpus-baseline-heading" className="sr-only">Test data export</h2>
+            <p className="mb-6 max-w-3xl text-base leading-7 text-muted">
+              Collect texts and files into one JSON file that holds each text, where it came from, the analysis settings and the shared themes found.
+              The same texts give the same file, so you can compare two versions of the analysis.
             </p>
+            <CorpusBaselineStudio />
           </div>
-          <CorpusBaselineStudio />
-        </section>
-
-        <section className="border-t border-line pt-8" aria-labelledby="architecture-heading">
-          <h2 id="architecture-heading" className="text-lg font-semibold text-ink">Ownership boundary</h2>
-          <ul className="mt-4 grid gap-3 text-sm leading-6 text-muted md:grid-cols-3">
-            <li className="border-l-2 border-line pl-4">The browser owns example selection, multi-file selection, PDF text extraction, rendering, OCR adaptation, baseline assembly, and file export.</li>
-            <li className="border-l-2 border-line pl-4">Rust text-analysis owns summaries, lexical evidence, linguistic analysis, embedding evidence, cohesion-preserving theme structure, and source provenance.</li>
-            <li className="border-l-2 border-line pl-4">GitHub Pages remains a static host; analysis and baseline creation do not depend on an nlp-stack API server.</li>
-          </ul>
-        </section>
-      </div>
-    </main>
+        </details>
+      </main>
+      <footer className="mx-auto max-w-6xl px-5 pb-10 text-sm leading-6 text-muted sm:px-8">
+        <p className="max-w-3xl border-t border-line pt-5">
+          The analysis is written in Rust and runs in this page as WebAssembly. Language models come from huggingface.co, and the programs that read PDFs
+          and photos from cdn.jsdelivr.net. These sites see that you download a file, not your text.
+        </p>
+      </footer>
+    </>
   );
 }
