@@ -2,10 +2,13 @@ const transformersModuleUrl = "https://cdn.jsdelivr.net/npm/@huggingface/transfo
 const semanticEmbeddingModel = "onnx-community/all-MiniLM-L6-v2-ONNX";
 let semanticExtractorPromise = null;
 
-async function semanticExtractor() {
+async function semanticExtractor(onDownload) {
   if (!semanticExtractorPromise) {
     semanticExtractorPromise = import(transformersModuleUrl)
-      .then(({ pipeline }) => pipeline("feature-extraction", semanticEmbeddingModel, { dtype: "q4" }))
+      .then(({ pipeline }) => pipeline("feature-extraction", semanticEmbeddingModel, {
+        dtype: "q4",
+        progress_callback: onDownload,
+      }))
       .catch((error) => {
         semanticExtractorPromise = null;
         throw error;
@@ -26,7 +29,7 @@ self.addEventListener("message", async (event) => {
   }
 
   try {
-    const extractor = await semanticExtractor();
+    const extractor = await semanticExtractor((progress) => self.postMessage({ id, progress }));
     const output = await extractor(texts, { pooling: "mean", normalize: true });
     const vectors = output.tolist();
     if (!Array.isArray(vectors) || vectors.length !== texts.length || !Array.isArray(vectors[0])) {

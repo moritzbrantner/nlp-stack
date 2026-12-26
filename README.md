@@ -12,7 +12,9 @@ Ownership does not itself authorize publication, tags, releases, consumer migrat
 
 The static GitHub Pages workbench can ingest text-bearing files, PDFs, images, and pasted text locally in the browser, then run the existing Rust/Wasm analysis surfaces without an `nlp-stack` API server.
 
-Analysis runs in a dedicated worker for each studio job. Both studios offer cancellation, which terminates active analysis and releases the worker; queued operations within a job run serially. Browser execution accepts at most 256 KiB of UTF-8 source text and 512 sentences across all supplied documents, counting repeated sentences separately. Oversized inputs are rejected with guidance rather than truncated. The sentence ceiling bounds quadratic clustering storage; it is a browser policy, not a native Rust API limit. Worker requests have a 60-second deadline, including initialization and queue time.
+Analysis runs in a dedicated worker for each studio job. Both studios offer cancellation, which terminates active analysis and releases the worker; queued operations within a job run serially. Browser execution accepts at most 256 KiB of UTF-8 source text and 512 sentences across all supplied documents, counting repeated sentences separately. Oversized inputs are rejected with guidance rather than truncated. The sentence ceiling bounds quadratic clustering storage; it is a browser policy, not a native Rust API limit. A worker request stops after 60 seconds without progress, and a language model after 45; a slow download that still moves is not a failure.
+
+An analysis runs in three steps: the summary, key terms and sentences first, without a language model; then names; then topics. The later two each download a model, can be switched off, and fail on their own without discarding the other results.
 
 The corpus-baseline flow exports a versioned `nlp-stack.semantic-corpus-baseline` JSON artifact containing the extracted source text, provenance, semantic-corpus options, and Rust semantic result. The artifact deliberately omits generated timestamps so unchanged inputs and analysis output serialize deterministically.
 
