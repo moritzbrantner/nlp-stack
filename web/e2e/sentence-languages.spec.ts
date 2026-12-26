@@ -3,7 +3,7 @@ import { expect, test } from "playwright/test";
 // The en/de/es journey over the seven core operations (#116, #117). Rust/Wasm, workers
 // and per-sentence routing are real; only the NER model is the E2E server's fixture.
 
-type Status = "Supported" | "Partial" | "Unsupported" | "Unknown" | "Rust only";
+type Status = "Supported" | "Partial" | "Unsupported" | "Unknown" | "Not in the browser";
 
 const operations = [
   "Language detection",
@@ -26,7 +26,7 @@ const sentences: {
     name: "Sentence 1: English (en)",
     text: "Sarah says John is late.",
     bytes: "0–24",
-    statuses: ["Supported", "Supported", "Supported", "Supported", "Rust only", "Rust only", "Rust only"],
+    statuses: ["Supported", "Supported", "Supported", "Supported", "Not in the browser", "Not in the browser", "Not in the browser"],
     evidence: {
       "Language detection": /detected \(en 0\.\d\d/,
       Tokenization: /5 tokens/,
@@ -38,7 +38,7 @@ const sentences: {
     name: "Sentence 2: German (de)",
     text: "Er glaubt, dass John nicht kommen wird.",
     bytes: "25–64",
-    statuses: ["Supported", "Supported", "Supported", "Supported", "Rust only", "Rust only", "Rust only"],
+    statuses: ["Supported", "Supported", "Supported", "Supported", "Not in the browser", "Not in the browser", "Not in the browser"],
     evidence: {
       "Language detection": /detected \(de 0\.\d\d/,
       "Named entities": /1 entity/,
@@ -50,7 +50,7 @@ const sentences: {
     name: "Sentence 3: Spanish (es)",
     text: "María explicó que Ana llegó tarde.",
     bytes: "65–102",
-    statuses: ["Supported", "Supported", "Supported", "Supported", "Rust only", "Rust only", "Rust only"],
+    statuses: ["Supported", "Supported", "Supported", "Supported", "Not in the browser", "Not in the browser", "Not in the browser"],
     evidence: {
       "Language detection": /detected \(es 0\.\d\d/,
       "Named entities": /2 entities/,
@@ -81,16 +81,19 @@ const sentences: {
 
 test("analyzes each en/de/es sentence in its own language and reports unsupported operations", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /Sentence languages/ }).click();
+  await page.getByRole("button", { name: /Four languages/ }).click();
   await expect(page.getByLabel("Text to analyze")).toHaveValue(/María explicó que Ana llegó tarde\./);
   await page.getByRole("button", { name: "Analyze text", exact: true }).click();
+  await expect(page.getByText("Analysis ready.", { exact: true })).toBeVisible({ timeout: 30_000 });
 
-  await expect(page.getByRole("heading", { name: "Sentences", exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("tab", { name: "Sentences" }).click();
+  await expect(page.getByRole("heading", { name: "Sentences", exact: true })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(sentences.length);
   for (const sentence of sentences) {
     const card = page.getByRole("article", { name: sentence.name, exact: true });
     await expect(card).toBeVisible();
     await expect(card.getByRole("blockquote")).toHaveText(sentence.text);
+    await card.getByText("How this sentence was analyzed").click();
     await expect(card).toContainText(`UTF-8 bytes ${sentence.bytes}`);
     for (const [index, operation] of operations.entries()) {
       const row = card.getByRole("row", { name: new RegExp(`^${operation}`) });
@@ -102,12 +105,12 @@ test("analyzes each en/de/es sentence in its own language and reports unsupporte
 
   // Entities come only from sentences whose language the model supports: French
   // "Lyon" stays unlabelled although the fixture model would tag it.
-  await page.getByRole("tab", { name: "Entities" }).click();
-  await expect(page.getByText(/2 of 5 sentences were not labelled/)).toBeVisible();
+  await page.getByRole("tab", { name: "Names" }).click();
+  await expect(page.getByText(/2 of 5 sentences were not searched: written in French or too short to tell the language/)).toBeVisible();
   for (const name of ["Sarah", "John", "María", "Ana"]) {
-    await expect(page.getByRole("cell", { name, exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: `${name} `, exact: false }).filter({ hasText: "×" })).toBeVisible();
   }
-  await expect(page.getByRole("cell", { name: "Lyon", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Lyon/ })).toHaveCount(0);
 });
 
 // Nested reporting (#113) needs a UD dependency parse. The Pages analysis runs no
@@ -121,6 +124,7 @@ test("reports nested reporting evidence as unsupported without a UD dependency p
 
   const card = page.getByRole("article", { name: "Sentence 1: English (en)", exact: true });
   await expect(card).toBeVisible({ timeout: 30_000 });
+  await card.getByText("How this sentence was analyzed").click();
   const reporting = card.getByLabel("Reported speech and belief");
   await expect(reporting).toContainText("Unsupported");
   await expect(reporting).toContainText(/no dependency tree: not requested/);
@@ -142,6 +146,7 @@ test("reports negation, uncertainty and conditional scope as unsupported without
   for (const index of [1, 2, 3]) {
     const card = page.getByRole("article", { name: `Sentence ${index}: English (en)`, exact: true });
     await expect(card).toBeVisible({ timeout: 30_000 });
+    await card.getByText("How this sentence was analyzed").click();
     const scope = card.getByLabel("Negation, uncertainty and conditionals");
     await expect(scope).toContainText("Unsupported");
     await expect(scope).toContainText(/no dependency tree: not requested/);

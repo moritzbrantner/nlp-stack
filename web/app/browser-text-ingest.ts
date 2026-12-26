@@ -3,6 +3,8 @@ export type OcrLanguage = "eng" | "deu" | "eng+deu" | "spa";
 export interface BrowserTextIngestOptions {
   ocrLanguage: OcrLanguage;
   ocrScannedPdfPages?: boolean;
+  /** Stops before the next PDF page. */
+  signal?: AbortSignal;
 }
 
 export interface BrowserTextIngestResult {
@@ -11,12 +13,14 @@ export interface BrowserTextIngestResult {
   method: "text" | "markup" | "pdf" | "pdf+ocr" | "ocr";
   pageCount?: number;
   ocrPageCount?: number;
+  /** Mean certainty of the recognised pages in percent, as Tesseract reports it. */
+  ocrConfidence?: number;
 }
 
 type ProgressReporter = (message: string) => void;
 
 type OcrWorker = {
-  recognize: (image: File | HTMLCanvasElement) => Promise<{ data: { text: string } }>;
+  recognize: (image: File | HTMLCanvasElement) => Promise<{ data: { text: string; confidence: number } }>;
   terminate: () => Promise<void>;
 };
 
@@ -123,7 +127,7 @@ export async function ingestBrowserFile(
   reportProgress: ProgressReporter = () => undefined,
 ): Promise<BrowserTextIngestResult> {
   if (file.size > MAX_FILE_BYTES) {
-    throw new Error("Files larger than 64 MiB are not processed in the browser workbench.");
+    throw new Error(`${file.name} is larger than 64 MB. Open a smaller file, or paste the part you need.`);
   }
 
   const extension = fileExtension(file.name);
@@ -132,30 +136,30 @@ export async function ingestBrowserFile(
   }
 
   if (file.type.startsWith("image/") || IMAGE_EXTENSIONS.has(extension)) {
-    reportProgress("Loading the local OCR runtime…");
+    reportProgress("Loading the text recognition program…");
     const worker = await createOcrWorker(options.ocrLanguage, reportProgress);
     try {
       reportProgress(`Recognizing text in ${file.name}…`);
       const result = await worker.recognize(file);
       const text = normalizeExtractedText(result.data.text);
       if (!text) {
-        throw new Error("OCR completed but did not find readable text.");
+        throw new Error(`No text was recognised in ${file.name}. Try a sharper, straight picture of printed text, and check the language of photos and scans.`);
       }
-      return { text, sourceLabel: file.name, method: "ocr", ocrPageCount: 1 };
+      return { text, sourceLabel: file.name, method: "ocr", ocrPageCount: 1, ocrConfidence: result.data.confidence };
     } finally {
       await worker.terminate();
     }
   }
 
   if (MARKUP_EXTENSIONS.has(extension) || file.type === "text/html" || file.type.includes("xml")) {
-    reportProgress(`Parsing ${file.name}…`);
+    reportProgress(`Reading ${file.name}…`);
     const source = await file.text();
     const mimeType: DOMParserSupportedType = extension === "xml" || extension === "xhtml" || file.type.includes("xml")
       ? "application/xml"
       : "text/html";
     const text = extractMarkupText(source, mimeType);
     if (!text) {
-      throw new Error("The uploaded markup did not contain readable text.");
+      throw new Error(`${file.name} contains no readable text.`);
     }
     return { text, sourceLabel: file.name, method: "markup" };
   }
@@ -164,13 +168,13 @@ export async function ingestBrowserFile(
     reportProgress(`Reading ${file.name}…`);
     const text = normalizeExtractedText(await file.text());
     if (!text) {
-      throw new Error("The uploaded file is empty.");
+      throw new Error(`${file.name} is empty.`);
     }
     return { text, sourceLabel: file.name, method: "text" };
   }
 
   throw new Error(
-    "Unsupported file type. Upload text/Markdown/CSV/JSON/XML/HTML, a PDF, or an image for OCR.",
+    `${file.name} is a kind of file this page cannot read. Open a text, Markdown, CSV, JSON, HTML, XML or subtitle file, a PDF or a picture. Save Word documents as PDF first.`,
   );
 }
 
@@ -179,20 +183,27 @@ async function extractPdf(
   options: BrowserTextIngestOptions,
   reportProgress: ProgressReporter,
 ): Promise<BrowserTextIngestResult> {
-  reportProgress("Loading the PDF parser…");
+  reportProgress("Loading the PDF reader…");
   const pdfjs = await loadPdfJs();
   const data = new Uint8Array(await file.arrayBuffer());
-  const documentNode = await pdfjs.getDocument({ data }).promise;
+  const documentNode = await pdfjs.getDocument({ data }).promise.catch((caught: unknown) => {
+    const locked = caught instanceof Error && caught.name === "PasswordException";
+    throw new Error(locked
+      ? `${file.name} is protected with a password. Save a copy without it and open that.`
+      : `${file.name} could not be read as a PDF. It may be damaged.`);
+  });
   if (documentNode.numPages > MAX_PDF_PAGES) {
-    throw new Error(`This PDF has ${documentNode.numPages} pages; the browser workbench currently processes up to ${MAX_PDF_PAGES}.`);
+    throw new Error(`${file.name} has ${documentNode.numPages} pages. This page reads up to ${MAX_PDF_PAGES}. Save the part you need as its own PDF.`);
   }
 
   const pages: string[] = [];
   let worker: OcrWorker | null = null;
   let ocrPageCount = 0;
+  let ocrConfidenceSum = 0;
   try {
     for (let pageNumber = 1; pageNumber <= documentNode.numPages; pageNumber += 1) {
-      reportProgress(`Extracting PDF text — page ${pageNumber} of ${documentNode.numPages}…`);
+      options.signal?.throwIfAborted();
+      reportProgress(`Reading page ${pageNumber} of ${documentNode.numPages}…`);
       const page = await documentNode.getPage(pageNumber);
       const textContent = await page.getTextContent();
       let pageText = normalizeExtractedText(
@@ -203,10 +214,12 @@ async function extractPdf(
 
       if ((options.ocrScannedPdfPages ?? true) && pageText.length < 20) {
         worker ??= await createOcrWorker(options.ocrLanguage, reportProgress);
-        reportProgress(`No text layer on page ${pageNumber}; running OCR…`);
-        pageText = await ocrPdfPage(page, worker);
+        reportProgress(`Page ${pageNumber} is a picture. Recognising its text…`);
+        const recognised = await ocrPdfPage(page, worker);
+        pageText = recognised.text;
         if (pageText) {
           ocrPageCount += 1;
+          ocrConfidenceSum += recognised.confidence;
         }
       }
 
@@ -222,7 +235,7 @@ async function extractPdf(
 
   const text = normalizeExtractedText(pages.join("\n\n"));
   if (!text) {
-    throw new Error("No readable text could be extracted from the PDF.");
+    throw new Error(`No text was found in ${file.name}. If it is a scan, check the language of photos and scans.`);
   }
 
   return {
@@ -231,10 +244,11 @@ async function extractPdf(
     method: ocrPageCount > 0 ? "pdf+ocr" : "pdf",
     pageCount: documentNode.numPages,
     ocrPageCount,
+    ...(ocrPageCount > 0 ? { ocrConfidence: ocrConfidenceSum / ocrPageCount } : {}),
   };
 }
 
-async function ocrPdfPage(page: PdfPage, worker: OcrWorker): Promise<string> {
+async function ocrPdfPage(page: PdfPage, worker: OcrWorker): Promise<{ text: string; confidence: number }> {
   const viewport = page.getViewport({ scale: 1.75 });
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.ceil(viewport.width));
@@ -245,7 +259,7 @@ async function ocrPdfPage(page: PdfPage, worker: OcrWorker): Promise<string> {
   }
   await page.render({ canvasContext: context, viewport }).promise;
   const result = await worker.recognize(canvas);
-  return normalizeExtractedText(result.data.text);
+  return { text: normalizeExtractedText(result.data.text), confidence: result.data.confidence };
 }
 
 async function createOcrWorker(
@@ -263,8 +277,8 @@ async function createOcrWorker(
       if (!message.status) {
         return;
       }
-      const percent = typeof message.progress === "number" ? ` ${Math.round(message.progress * 100)}%` : "";
-      reportProgress(`OCR: ${message.status}${percent}`);
+      const percent = typeof message.progress === "number" ? `, ${Math.round(message.progress * 100)} %` : "";
+      reportProgress(`${message.status === "recognizing text" ? "Recognising the text" : "Loading the text recognition program"}${percent}`);
     },
   });
 }
@@ -296,7 +310,12 @@ function loadScript(id: string, src: string): Promise<void> {
       script.dataset.ready = "true";
       resolve();
     };
-    const onError = () => reject(new Error(`Unable to load browser dependency: ${src}`));
+    const onError = () => {
+      // Forget the failure, so the next attempt downloads again.
+      scriptLoads.delete(id);
+      script.remove();
+      reject(new Error("The program that reads this kind of file could not be downloaded. Check your connection, and that no blocker stops cdn.jsdelivr.net, then try again."));
+    };
     script.addEventListener("load", onLoad, { once: true });
     script.addEventListener("error", onError, { once: true });
     if (!existing) {

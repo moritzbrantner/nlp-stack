@@ -1,8 +1,12 @@
 import type { SurfaceRequest, SurfaceResponse } from "../../packages/nlp-app-ui/dist/package-surface/index.js";
+import type { AnalysisProgress } from "./analysis-stages";
 
 export type AnalysisRuntime = {
   dispose: () => void;
-  runOperation: (request: SurfaceRequest, options: { signal: AbortSignal }) => Promise<SurfaceResponse>;
+  runOperation: (
+    request: SurfaceRequest,
+    options: { signal: AbortSignal; onProgress?: (progress: AnalysisProgress) => void },
+  ) => Promise<SurfaceResponse>;
 };
 type RuntimeFactory = { createSession: () => AnalysisRuntime };
 type RuntimeWindow = Window & { nlpStackTextAnalysis?: { ready: Promise<RuntimeFactory> } };

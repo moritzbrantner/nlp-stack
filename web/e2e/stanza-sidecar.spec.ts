@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { expect, test } from "playwright/test";
+import { expect, test, type Locator, type Page } from "playwright/test";
 
 // The opt-in local Stanza sidecar (#190). The browser posts the Rust/Wasm-built
 // request to the sidecar URL; this test answers it with the committed recording of
@@ -11,6 +11,19 @@ const sample = readFileSync(new URL("sample-en-de-es.txt", fixtures), "utf8").tr
 const recorded = readFileSync(new URL("sample-en-de-es.json", fixtures), "utf8");
 const sidecar = "http://127.0.0.1:8765/v1/analyze";
 
+async function useStanza(page: Page) {
+  await page.getByText("Word classes and sentence structure (needs a program on your computer)").click();
+  await page.getByLabel("Use the Stanza program on this computer").check();
+}
+
+/** The card of one sentence, with its analysis steps opened. */
+async function openedSentence(page: Page, name: string): Promise<Locator> {
+  const card = page.getByRole("article", { name, exact: true });
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await card.getByText("How this sentence was analyzed").click();
+  return card;
+}
+
 test("shows real en/de/es syntax from the local Stanza sidecar", async ({ page }) => {
   const posted: unknown[] = [];
   await page.route(sidecar, async (route) => {
@@ -19,7 +32,7 @@ test("shows real en/de/es syntax from the local Stanza sidecar", async ({ page }
   });
   await page.goto("/");
   await page.getByLabel("Text to analyze").fill(sample);
-  await page.getByLabel(/Use the Stanza sidecar/).check();
+  await useStanza(page);
   await page.getByRole("button", { name: "Analyze text", exact: true }).click();
   await page.getByRole("tab", { name: "Sentences" }).click();
 
@@ -29,8 +42,7 @@ test("shows real en/de/es syntax from the local Stanza sidecar", async ({ page }
     ["Sentence 3: Spanish (es)", "es"],
   ] as const;
   for (const [name, language] of languages) {
-    const card = page.getByRole("article", { name, exact: true });
-    await expect(card).toBeVisible({ timeout: 30_000 });
+    const card = await openedSentence(page, name);
     for (const operation of ["Lemma and morphology", "Part of speech", "Dependency syntax"]) {
       const row = card.getByRole("row", { name: new RegExp(`^${operation}`) });
       await expect(row.getByRole("cell").first()).toHaveText("Supported");
@@ -49,19 +61,24 @@ test("shows real en/de/es syntax from the local Stanza sidecar", async ({ page }
   await expect(dem).toContainText("Case=Dat");
   const spanish = page.getByRole("article", { name: "Sentence 3: Spanish (es)", exact: true }).getByRole("table", { name: "Syntactic words" });
   await expect(spanish.getByRole("row", { name: /^niño/ })).toContainText("nsubj → volvió");
+  // The same parse in plain words, without opening the steps.
+  await expect(
+    page.getByRole("article", { name: "Sentence 3: Spanish (es)", exact: true })
+      .getByRole("list", { name: "Word classes" }).getByRole("listitem").filter({ hasText: /^niño/ }),
+  ).toContainText("belongs to “volvió”");
 });
 
 test("stops with the reason when the Stanza sidecar is not running", async ({ page }) => {
   await page.route(sidecar, (route) => route.abort("connectionrefused"));
   await page.goto("/");
   await page.getByLabel("Text to analyze").fill(sample);
-  await page.getByLabel(/Use the Stanza sidecar/).check();
+  await useStanza(page);
   await page.getByRole("button", { name: "Analyze text", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: /Stanza sidecar/ })).toContainText(
     /Stanza sidecar at http:\/\/127\.0\.0\.1:8765 is not reachable/,
     { timeout: 30_000 },
   );
-  await expect(page.getByRole("heading", { name: "Analysis", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /^Result for/ })).toHaveCount(0);
 });
 
 // #113: the nested report → belief → statement tree from a real Stanza parse.
@@ -72,12 +89,11 @@ test("shows nested reported speech and belief from the Stanza parse", async ({ p
   await page.route(sidecar, (route) => route.fulfill({ status: 200, contentType: "application/json", body: reportingRecorded }));
   await page.goto("/");
   await page.getByLabel("Text to analyze").fill(reportingText);
-  await page.getByLabel(/Use the Stanza sidecar/).check();
+  await useStanza(page);
   await page.getByRole("button", { name: "Analyze text", exact: true }).click();
   await page.getByRole("tab", { name: "Sentences" }).click();
 
-  const first = page.getByRole("article", { name: "Sentence 1: English (en)", exact: true });
-  await expect(first).toBeVisible({ timeout: 30_000 });
+  const first = await openedSentence(page, "Sentence 1: English (en)");
   const reporting = first.getByLabel("Reported speech and belief");
   await expect(reporting).toContainText("Supported");
   await expect(reporting).toContainText("stanza-1.15.1:en/combined_charlm");
@@ -97,9 +113,9 @@ test("shows nested reported speech and belief from the Stanza parse", async ({ p
   await expect(reporting).toContainText("does not say that a source endorses the content");
 
   // A plain statement gets no reporting construction; a quotation stays speech.
-  const plain = page.getByRole("article", { name: "Sentence 2: English (en)", exact: true });
+  const plain = await openedSentence(page, "Sentence 2: English (en)");
   await expect(plain.getByLabel("Reported speech and belief")).toContainText("No reporting or belief construction in this sentence.");
-  const quoted = page.getByRole("article", { name: "Sentence 3: English (en)", exact: true }).getByLabel("Reported speech and belief");
+  const quoted = (await openedSentence(page, "Sentence 3: English (en)")).getByLabel("Reported speech and belief");
   await expect(quoted.getByRole("listitem", { name: "speech construction: John said", exact: true })).toContainText("quotation");
   await expect(quoted.getByRole("listitem", { name: /^belief construction/ })).toHaveCount(0);
 });

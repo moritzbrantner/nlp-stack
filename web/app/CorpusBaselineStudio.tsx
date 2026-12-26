@@ -234,6 +234,7 @@ export function CorpusBaselineStudio() {
           accept={browserTextFileAccept}
           multiple
           disabled={busy}
+          tabIndex={-1}
           onChange={(event) => {
             const files = Array.from(event.target.files ?? []);
             if (files.length > 0) void ingest(files);
