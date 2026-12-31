@@ -7,7 +7,7 @@
       "packages/*"
     ],
     "catalog": {
-      "@moritzbrantner/analysis-workbench": "github:moritzbrantner/platform-packages#dd88989d4ca4244c6a7a88e73d6590c17aab5ca5"
+      "@moritzbrantner/analysis-workbench": "github:moritzbrantner/platform-packages#cf330ba9dc7fd50ed7ae40afb2dd0bf10a4c18d1"
     }
   },
   "scripts": {

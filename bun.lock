@@ -323,7 +323,7 @@
     },
   },
   "catalog": {
-    "@moritzbrantner/analysis-workbench": "github:moritzbrantner/platform-packages#dd88989d4ca4244c6a7a88e73d6590c17aab5ca5",
+    "@moritzbrantner/analysis-workbench": "github:moritzbrantner/platform-packages#cf330ba9dc7fd50ed7ae40afb2dd0bf10a4c18d1",
   },
   "packages": {
     "@acemir/cssom": ["@acemir/cssom@0.9.33", "", {}, "sha512-52IMmrBsIsDZLp/KFM+KmaMLJ8GTj113K+iFGFCoOjstZSZbsAxMJE8KYtwao7bz1LsEG810ts1m5wvkVEqPlg=="],
@@ -452,7 +452,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@moritzbrantner/analysis-workbench": ["@moritzbrantner/analysis-workbench@github:moritzbrantner/platform-packages#dd88989", { "peerDependencies": { "react": "^19.0.0" } }, "moritzbrantner-platform-packages-dd88989", "sha512-NFlqcZU6AgsnWRKaoFfJ1VGnRuKDRW8BFS6FG6ymLpM8/mZmBSWnRq1lEcX0K+IBkWmmb2rWSQpV0aY69PMIvg=="],
+    "@moritzbrantner/analysis-workbench": ["platform-packages@github:moritzbrantner/platform-packages#cf330ba", {}, "moritzbrantner-platform-packages-cf330ba", "sha512-4dTEvRlVJOWyJV+gxGWwFTzfMEB/N+ghcZc5djUfUzXZJfMl6B8fvqzLY1/k8aLLfSf604gbytA3yJ3nMwdKBw=="],
 
     "@moritzbrantner/nlp-app-ui": ["@moritzbrantner/nlp-app-ui@workspace:packages/nlp-app-ui"],
 
